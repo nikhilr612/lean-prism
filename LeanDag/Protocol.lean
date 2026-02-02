@@ -50,7 +50,7 @@ def LineCharacterPosition.toLspPosition (p : LineCharacterPosition) : Lsp.Positi
 
 /-- Convert from Lsp.Position to generated LineCharacterPosition. -/
 def LineCharacterPosition.fromLspPosition (p : Lsp.Position) : LineCharacterPosition :=
-  ⟨p.character, p.line⟩
+  ⟨p.line, p.character⟩
 
 instance : Coe LineCharacterPosition Lsp.Position := ⟨LineCharacterPosition.toLspPosition⟩
 instance : Coe Lsp.Position LineCharacterPosition := ⟨LineCharacterPosition.fromLspPosition⟩

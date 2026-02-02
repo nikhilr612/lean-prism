@@ -96,18 +96,18 @@ def formatBindings (ppCtx : PPContext) (lctx : LocalContext) (binderCache : Bind
 
 /-! ## Term Info Collection -/
 
-/-- Check if this is a "significant" term worth showing in the DAG.
-    We want let-bindings, function applications, pattern matches, etc. -/
+/-- Check if this is a user-level term worth showing in the DAG.
+    We want: let-bindings, lambda abstractions.
+    We DON'T want: internal elaboration details, trivial applications. -/
 def isSignificantTerm (termInfo : Elab.TermInfo) : Bool :=
   -- Always show binders (let, fun params, match vars)
   termInfo.isBinder ||
-  -- Show function applications (but not trivial ones)
   match termInfo.expr with
-  | .app .. => true
-  | .letE .. => true
-  | .lam .. => true
-  | .mdata _ e => e.isApp || e.isLet || e.isLambda
-  | _ => false
+  | .letE .. => true        -- let bindings
+  | .lam .. => true         -- lambda abstractions
+  | .mdata _ (.letE ..) => true
+  | .mdata _ (.lam ..) => true
+  | _ => false              -- Skip plain applications - too noisy
 
 /-- Collect TermInfo nodes from InfoTree using foldInfo. -/
 def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
