@@ -504,7 +504,7 @@
     "FunctionalDagNode": {
       "type": "object",
       "description": "A node in the functional DAG representing a term-mode expression step. Analogous to ProofDagTacticNode but for functional code showing data flow.",
-      "x-field-order": ["id", "expression", "expected_type", "position", "bindings_before", "bindings_after", "new_binding_indices", "parent", "children", "depth"],
+      "x-field-order": ["id", "expression", "expected_type", "position", "bindings_before", "bindings_after", "new_binding_indices", "parent", "children", "depth", "is_complete"],
       "properties": {
         "id": {
           "type": "integer",
@@ -567,6 +567,11 @@
           "minimum": 0,
           "default": 0,
           "description": "The depth of this node in the expression tree."
+        },
+        "is_complete": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether this expression is complete (no sorry, holes, or metavariables). False indicates the term needs to be filled in."
         }
       },
       "required": [

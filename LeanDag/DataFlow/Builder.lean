@@ -59,7 +59,27 @@ structure ParsedTermStep where
   nodeKind : NodeKind := .other
   /-- Label for branch nodes (e.g., "then", "else", pattern). -/
   branchLabel : Option String := none
+  /-- Whether this expression is complete (no sorry, holes, or metavariables). -/
+  isComplete : Bool := true
   deriving Inhabited
+
+/-! ## Completeness Detection -/
+
+/-- Check if an expression contains sorry, metavariables, or synthetic holes. -/
+partial def hasIncompleteTerm (e : Expr) : Bool :=
+  match e with
+  | .mvar _ => true  -- Metavariable (hole)
+  | .const ``sorryAx _ => true  -- sorry
+  | .app fn arg => hasIncompleteTerm fn || hasIncompleteTerm arg
+  | .lam _ ty body _ => hasIncompleteTerm ty || hasIncompleteTerm body
+  | .forallE _ ty body _ => hasIncompleteTerm ty || hasIncompleteTerm body
+  | .letE _ ty val body _ => hasIncompleteTerm ty || hasIncompleteTerm val || hasIncompleteTerm body
+  | .mdata _ inner => hasIncompleteTerm inner
+  | .proj _ _ struct => hasIncompleteTerm struct
+  | _ => false
+
+/-- Check if an expression is complete (no incomplete terms). -/
+def isCompleteExpr (e : Expr) : Bool := !hasIncompleteTerm e
 
 /-! ## Binder Location Cache (reused from InfoTreeParser) -/
 
@@ -234,6 +254,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
           depth := i
           nodeKind := .conditionPart
           branchLabel := if condParts.length > 1 then some s!"condition {i + 1}" else none
+          isComplete := isCompleteExpr part
         }
         condPartSteps := condPartSteps ++ [partStep]
 
@@ -246,6 +267,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
         position := ⟨lspPos.line, lspPos.character + condParts.length⟩
         depth := condParts.length
         nodeKind := .ifCondition
+        isComplete := isCompleteExpr termInfo.expr
       }
 
       -- Then branch node
@@ -258,6 +280,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
         depth := condParts.length + 1
         nodeKind := .thenBranch
         branchLabel := some "then"
+        isComplete := isCompleteExpr thenBr
       }
       -- Else branch node
       let elseStep : ParsedTermStep := {
@@ -269,6 +292,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
         depth := condParts.length + 1
         nodeKind := .elseBranch
         branchLabel := some "else"
+        isComplete := isCompleteExpr elseBr
       }
       result := elseStep :: thenStep :: condStep :: (condPartSteps ++ result)
     else
@@ -286,6 +310,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
         position := lspPos
         depth := 0
         nodeKind := nodeKind
+        isComplete := isCompleteExpr termInfo.expr
       }
       result := step :: result
 
@@ -401,6 +426,7 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
         children := #[] -- Will be filled in second pass
         parent := parentId
         depth := depth
+        isComplete := step.isComplete
       }
       nodes := nodes.push node
 
