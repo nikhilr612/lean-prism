@@ -2,7 +2,7 @@ import Lean
 import LeanDag
 import Tests.Harness
 
-namespace Tests.UnitProofDag
+namespace Tests.Unit.ProofDag
 
 open Lean LeanDag Tests.Harness
 
@@ -236,4 +236,4 @@ def runTests : IO Unit := do
 
   IO.println "\n  ✓ ProofDag unit tests passed"
 
-end Tests.UnitProofDag
+end Tests.Unit.ProofDag

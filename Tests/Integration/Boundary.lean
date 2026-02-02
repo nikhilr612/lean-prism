@@ -4,7 +4,7 @@ import LeanDag
 import Tests.LspClient
 import Tests.Harness
 
-namespace Tests.RpcBoundary
+namespace Tests.Integration.Boundary
 
 open Lean Lsp Ipc JsonRpc LeanDag Tests.LspClient Tests.Harness
 
@@ -165,4 +165,4 @@ unsafe def runTests : IO Unit := do
 
   IO.println "\n  ✓ RPC boundary tests passed"
 
-end Tests.RpcBoundary
+end Tests.Integration.Boundary

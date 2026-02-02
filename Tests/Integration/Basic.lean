@@ -3,7 +3,7 @@ import Lean.Data.Lsp.Ipc
 import Tests.LspClient
 import Tests.Harness
 
-namespace Tests.RpcBasic
+namespace Tests.Integration.Basic
 
 open Lean Lsp Ipc JsonRpc Tests.LspClient Tests.Harness
 
@@ -144,4 +144,4 @@ unsafe def runTests : IO Unit := do
   IO.println ""
   IO.println "  ✓ RPC basic tests passed"
 
-end Tests.RpcBasic
+end Tests.Integration.Basic

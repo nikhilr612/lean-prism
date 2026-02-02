@@ -4,7 +4,7 @@ import LeanDag
 import Tests.LspClient
 import Tests.Harness
 
-namespace Tests.RpcProofDag
+namespace Tests.Integration.ProofDag
 
 open Lean Lsp Ipc JsonRpc LeanDag Tests.LspClient Tests.Harness
 
@@ -302,4 +302,4 @@ unsafe def runTests : IO Unit := do
 
   IO.println "\n  ✓ RPC ProofDag tests passed"
 
-end Tests.RpcProofDag
+end Tests.Integration.ProofDag

@@ -4,7 +4,7 @@ import LeanDag
 import Tests.LspClient
 import Tests.Harness
 
-namespace Tests.RpcUnicode
+namespace Tests.Integration.Unicode
 
 open Lean Lsp Ipc JsonRpc LeanDag Tests.LspClient Tests.Harness
 
@@ -135,4 +135,4 @@ unsafe def runTests : IO Unit := do
 
   IO.println "\n  ✓ RPC unicode tests passed"
 
-end Tests.RpcUnicode
+end Tests.Integration.Unicode
