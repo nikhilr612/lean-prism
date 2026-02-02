@@ -303,16 +303,15 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
     else
       -- Regular node (let binding, lambda, etc.)
       let exprStr := (← ppExprWithInfos ppCtx termInfo.expr).fmt.pretty
-      -- Use expected type from elaboration context if available, otherwise infer
+      -- For lambdas, show the body's return type (the "goal"), not the function type
+      -- For other expressions, use expected type or inferred type
       let typeStr ← ctx.runMetaM lctx do
-        match termInfo.expectedType? with
-        | some expectedTy =>
-          -- Use the expected type from elaboration (what we need to construct)
-          pure (← ppExprWithInfos ppCtx expectedTy).fmt.pretty
-        | none =>
-          -- Fall back to inferred type
-          let ty ← Meta.inferType termInfo.expr
-          pure (← ppExprWithInfos ppCtx ty).fmt.pretty
+        let ty ← Meta.inferType termInfo.expr
+        -- If this is a function type (from a lambda), extract the codomain (return type)
+        let goalTy := match ty with
+          | .forallE _ _ body _ => body  -- Get the return type
+          | _ => ty
+        pure (← ppExprWithInfos ppCtx goalTy).fmt.pretty
 
       let step : ParsedTermStep := {
         expression := exprStr
