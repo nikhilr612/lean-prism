@@ -4,7 +4,7 @@ import LeanDag.Protocol
 import LeanDag.NameUtils
 import LeanDag.DagBuilder
 
-open Lean Elab Server
+open Lean Elab Server Meta
 
 namespace LeanDag.FunctionalDagBuilder
 
@@ -111,7 +111,7 @@ def isSignificantTerm (termInfo : Elab.TermInfo) : Bool :=
 
 /-- Collect TermInfo nodes from InfoTree using foldInfo. -/
 def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
-    : IO (List ParsedTermStep) := do
+    : RequestM (List ParsedTermStep) := do
   let steps := infoTree.foldInfo (init := []) fun ctx info acc =>
     match info with
     | .ofTermInfo termInfo =>
@@ -131,7 +131,11 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
     let ppCtx := ctx.toPPContext lctx
 
     let exprStr := (← ppExprWithInfos ppCtx termInfo.expr).fmt.pretty
-    let expectedTypeStr ← termInfo.expectedType?.mapM fun ty => do
+
+    -- Use Meta.inferType to get the actual result type instead of expectedType?
+    -- expectedType? is often None because it's only set during bidirectional type checking
+    let inferredTypeStr ← ctx.runMetaM lctx do
+      let ty ← Meta.inferType termInfo.expr
       pure (← ppExprWithInfos ppCtx ty).fmt.pretty
 
     let bindings ← formatBindings ppCtx lctx pctx.binderCache pctx.fileUri
@@ -139,7 +143,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
     let step : ParsedTermStep := {
       expression := exprStr
       bindings := bindings
-      expectedType := expectedTypeStr
+      expectedType := some inferredTypeStr
       isBinder := termInfo.isBinder
       position := pctx.text.utf8PosToLspPos pos
       depth := 0  -- Depth computed during DAG building
