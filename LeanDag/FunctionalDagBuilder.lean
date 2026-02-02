@@ -98,16 +98,15 @@ def formatBindings (ppCtx : PPContext) (lctx : LocalContext) (binderCache : Bind
 
 /-- Check if this is a user-level term worth showing in the DAG.
     We want: let-bindings, lambda abstractions.
-    We DON'T want: internal elaboration details, trivial applications. -/
+    We DON'T want: internal elaboration details, trivial applications,
+    or simple variable binders (function params shown in "Given" pane). -/
 def isSignificantTerm (termInfo : Elab.TermInfo) : Bool :=
-  -- Always show binders (let, fun params, match vars)
-  termInfo.isBinder ||
   match termInfo.expr with
   | .letE .. => true        -- let bindings
-  | .lam .. => true         -- lambda abstractions
+  | .lam .. => true         -- lambda abstractions (shows the body)
   | .mdata _ (.letE ..) => true
   | .mdata _ (.lam ..) => true
-  | _ => false              -- Skip plain applications - too noisy
+  | _ => false              -- Skip applications, variable refs, and simple binders
 
 /-- Collect TermInfo nodes from InfoTree using foldInfo. -/
 def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
@@ -170,12 +169,21 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
       a.position.line < b.position.line ||
       (a.position.line == b.position.line && a.position.character < b.position.character)
 
+    -- Deduplicate: keep only one step per (position, expression) pair
+    let mut seen : Std.HashSet (Nat × Nat × String) := {}
+    let mut dedupedSteps : Array ParsedTermStep := #[]
+    for step in sortedSteps do
+      let key := (step.position.line, step.position.character, step.expression)
+      if !seen.contains key then
+        seen := seen.insert key
+        dedupedSteps := dedupedSteps.push step
+
     -- Build nodes
     let mut nodes : Array FunctionalDagNode := #[]
     let mut parentStack : List (Nat × List ParsedBinding) := [] -- (nodeId, bindings)
 
-    for h : idx in [:sortedSteps.size] do
-      let step := sortedSteps[idx]
+    for h : idx in [:dedupedSteps.size] do
+      let step := dedupedSteps[idx]
 
       -- Find parent: node with subset of bindings
       let mut parentId : Option Nat := none
@@ -219,11 +227,16 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
     let currentNodeId := nodesIndexed.findSome? fun (node, idx) =>
       if node.position.line <= position.line then some idx else none
 
-    -- Get initial bindings from first node's bindingsBefore
-    let initialBindings := nodesWithChildren[0]?.map (·.bindingsBefore) |>.getD #[]
+    -- Get initial bindings: function parameters from the first node's bindingsAfter
+    -- These are the bindings that exist at the start of the function body
+    let initialBindings := match nodesWithChildren[0]? with
+      | some firstNode =>
+        -- Get function parameters (not let bindings) from the first node's context
+        firstNode.bindingsAfter.filter fun b => b.bindingKind == .funParam
+      | none => #[]
 
     -- Get definition type from first step's expected type
-    let definitionType := sortedSteps[0]?.bind (·.expectedType) |>.map AnnotatedTextTree.plain
+    let definitionType := dedupedSteps[0]?.bind (·.expectedType) |>.map AnnotatedTextTree.plain
 
     return {
       nodes := nodesWithChildren
