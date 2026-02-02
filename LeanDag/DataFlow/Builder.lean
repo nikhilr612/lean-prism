@@ -65,21 +65,22 @@ structure ParsedTermStep where
 
 /-! ## Completeness Detection -/
 
-/-- Check if an expression contains sorry, metavariables, or synthetic holes. -/
-partial def hasIncompleteTerm (e : Expr) : Bool :=
+/-- Check if an expression contains sorry (sorryAx).
+    We only check for sorryAx since that's what `sorry` elaborates to.
+    Internal metavariables are common in elaborated expressions and don't indicate incompleteness. -/
+partial def hasSorry (e : Expr) : Bool :=
   match e with
-  | .mvar _ => true  -- Metavariable (hole)
-  | .const ``sorryAx _ => true  -- sorry
-  | .app fn arg => hasIncompleteTerm fn || hasIncompleteTerm arg
-  | .lam _ ty body _ => hasIncompleteTerm ty || hasIncompleteTerm body
-  | .forallE _ ty body _ => hasIncompleteTerm ty || hasIncompleteTerm body
-  | .letE _ ty val body _ => hasIncompleteTerm ty || hasIncompleteTerm val || hasIncompleteTerm body
-  | .mdata _ inner => hasIncompleteTerm inner
-  | .proj _ _ struct => hasIncompleteTerm struct
+  | .const ``sorryAx _ => true
+  | .app fn arg => hasSorry fn || hasSorry arg
+  | .lam _ ty body _ => hasSorry ty || hasSorry body
+  | .forallE _ ty body _ => hasSorry ty || hasSorry body
+  | .letE _ ty val body _ => hasSorry ty || hasSorry val || hasSorry body
+  | .mdata _ inner => hasSorry inner
+  | .proj _ _ struct => hasSorry struct
   | _ => false
 
-/-- Check if an expression is complete (no incomplete terms). -/
-def isCompleteExpr (e : Expr) : Bool := !hasIncompleteTerm e
+/-- Check if an expression is complete (no sorry). -/
+def isCompleteExpr (e : Expr) : Bool := !hasSorry e
 
 /-! ## Binder Location Cache (reused from InfoTreeParser) -/
 
