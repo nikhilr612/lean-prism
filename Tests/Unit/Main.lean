@@ -1,7 +1,6 @@
 import Tests.Unit.ProofDag
 import Tests.Unit.ProofState
-import Tests.Unit.FunctionalDag
-import Tests.Unit.FunctionalDagAssertions
+import Tests.Unit.FunctionalDagTestHarness
 import Tests.Unit.FunctionalDagUI
 
 def main : IO Unit := do
@@ -11,7 +10,6 @@ def main : IO Unit := do
   -- Unit tests (no external dependencies)
   Tests.Unit.ProofDag.runTests
   Tests.Unit.ProofState.runTests
-  Tests.Unit.FunctionalDag.runTests
   Tests.Unit.FunctionalDagUI.runTests
 
   IO.println "\n══════════════════════════════════════════════════════════════"

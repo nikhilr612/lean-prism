@@ -3,8 +3,10 @@ import Lean.Meta.Basic
 import LeanDag.Protocol
 import LeanDag.NameUtils
 import LeanDag.DagBuilder
+import LeanDag.Logging
 
 open Lean Elab Server Meta
+open LeanDag (logToFile)
 
 namespace LeanDag.FunctionalDagBuilder
 
@@ -283,8 +285,12 @@ def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position) :
   let doc ← RequestM.readDoc
   let text := doc.meta.text
 
+  logToFile s!"computeFunctionalDag: position={position}"
+
   -- Check if this is term-mode
-  unless isTermModeTree snap.infoTree do return none
+  let isTermMode := isTermModeTree snap.infoTree
+  logToFile s!"  isTermModeTree={isTermMode}"
+  unless isTermMode do return none
 
   let pctx : TermParserContext := {
     binderCache := buildBinderCache snap.infoTree text
@@ -293,11 +299,17 @@ def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position) :
   }
 
   let steps ← collectTermInfos pctx snap.infoTree
-  if steps.isEmpty then return none
+  logToFile s!"  collectTermInfos returned {steps.length} steps"
+  if steps.isEmpty then
+    logToFile s!"  returning none (no steps)"
+    return none
 
   -- Get definition name from InfoTree
   let definitionName := getDefinitionName snap.infoTree
 
-  return some (buildDag steps position definitionName)
+  let dag := buildDag steps position definitionName
+  logToFile s!"  buildDag returned {dag.nodes.size} nodes"
+
+  return some dag
 
 end LeanDag.FunctionalDagBuilder
