@@ -302,10 +302,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
       result := elseStep :: thenStep :: condStep :: (condPartSteps ++ result)
     else
       -- Regular node (let binding, lambda, etc.)
-      -- Prefer original syntax over elaborated expression for better readability
-      let exprStr ← match termInfo.stx.reprint with
-        | some src => pure src.trim  -- Use original source syntax
-        | none => pure (← ppExprWithInfos ppCtx termInfo.expr).fmt.pretty
+      let exprStr := (← ppExprWithInfos ppCtx termInfo.expr).fmt.pretty
       -- For lambdas, show the body's return type (the "goal"), not the function type
       -- For other expressions, use expected type or inferred type
       let typeStr ← ctx.runMetaM lctx do
