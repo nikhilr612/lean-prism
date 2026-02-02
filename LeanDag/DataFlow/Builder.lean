@@ -4,11 +4,16 @@ import LeanDag.Protocol
 import LeanDag.NameUtils
 import LeanDag.DagBuilder
 import LeanDag.Logging
+import LeanDag.DataFlow.Core
+import LeanDag.DataFlow.Builtin
+import LeanDag.DataFlow.Traverse
 
 open Lean Elab Server Meta
 open LeanDag (logToFile)
+open LeanDag.DataFlow.Builtin (unwrapMdata isIfThenElse getIfThenElseBranches
+  isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition builtinRules)
 
-namespace LeanDag.FunctionalDagBuilder
+namespace LeanDag.DataFlow.Builder
 
 /-! ## Parsed Term Types
 
@@ -115,114 +120,32 @@ def formatBindings (ppCtx : PPContext) (lctx : LocalContext) (binderCache : Bind
 
 /-! ## Term Info Collection -/
 
-/-- Unwrap mdata wrappers from an expression. -/
-def unwrapMdata : Expr → Expr
-  | .mdata _ inner => unwrapMdata inner
-  | e => e
-
-/-- Check if expression is an if-then-else (application of ite or dite). -/
-def isIfThenElse (e : Expr) : Bool :=
-  match (unwrapMdata e).getAppFn with
-  | .const name _ => name == ``ite || name == ``dite
-  | _ => false
-
-/-- Extract condition and branches from ite/dite expression.
-    Returns (condition, thenBranch, elseBranch) if it's an if-then-else. -/
-def getIfThenElseBranches (e : Expr) : Option (Expr × Expr × Expr) :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  let args := e.getAppArgs
-  match fn with
-  | .const name _ =>
-    if name == ``ite then
-      -- ite : {α : Sort u} → (c : Prop) → [Decidable c] → α → α → α
-      -- args: [α, c, inst, thenBranch, elseBranch]
-      if args.size >= 5 then
-        some (args[1]!, args[3]!, args[4]!)
-      else none
-    else if name == ``dite then
-      -- dite : {α : Sort u} → (c : Prop) → [Decidable c] → (c → α) → (¬c → α) → α
-      -- args: [α, c, inst, thenFn, elseFn]
-      if args.size >= 5 then
-        some (args[1]!, args[3]!, args[4]!)
-      else none
-    else none
-  | _ => none
-
-/-- Check if expression is a match/casesOn expression. -/
-def isMatchExpr (e : Expr) : Bool :=
-  match (unwrapMdata e).getAppFn with
-  | .const name _ =>
-    -- Check the last component of the name
-    match name with
-    | .str _ s => s == "casesOn" || s == "recOn"
-    | _ => false
-  | _ => false
-
-/-- Get the scrutinee (matched value) from a match expression. -/
-def getMatchScrutinee (e : Expr) : Option Expr :=
-  let e := unwrapMdata e
-  let args := e.getAppArgs
-  -- The scrutinee is typically the first non-motive argument
-  -- Format varies by recursor, but generally: [motive, scrutinee, ...arms]
-  if args.size >= 2 then some args[1]! else none
-
-/-- Check if expression is a boolean AND (&&) or logical And. -/
-def isConjunction (e : Expr) : Bool :=
-  match (unwrapMdata e).getAppFn with
-  | .const name _ => name == ``And || name == ``Bool.and || name == ``and
-  | _ => false
-
-/-- Extract the two sides of a conjunction.
-    Returns (left, right) if it's a conjunction. -/
-def getConjunctionParts (e : Expr) : Option (Expr × Expr) :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  let args := e.getAppArgs
-  match fn with
-  | .const name _ =>
-    if name == ``And then
-      -- And : Prop → Prop → Prop
-      if args.size >= 2 then some (args[0]!, args[1]!) else none
-    else if name == ``Bool.and || name == ``and then
-      -- Bool.and : Bool → Bool → Bool
-      if args.size >= 2 then some (args[0]!, args[1]!) else none
-    else none
-  | _ => none
-
-/-- Flatten nested conjunctions into a list of atomic conditions.
-    E.g., (a && b && c) becomes [a, b, c]. -/
-partial def flattenConjunction (e : Expr) : List Expr :=
-  match getConjunctionParts e with
-  | some (left, right) => flattenConjunction left ++ flattenConjunction right
-  | none => [e]
-
 /-- Check if this is a user-level term worth showing in the DAG.
-    We want: let-bindings, lambda abstractions, if-then-else, match.
-    We DON'T want: internal elaboration details, trivial applications,
-    or simple variable binders (function params shown in "Given" pane). -/
+    Uses the DataFlow framework's rule-based detection. -/
 def isSignificantTerm (termInfo : Elab.TermInfo) : Bool :=
-  isSignificantExpr termInfo.expr
-where
-  isSignificantExpr (e : Expr) : Bool :=
-    match e with
-    | .letE .. => true        -- let bindings
-    | .lam .. => true         -- lambda abstractions (shows the body)
-    | .mdata _ inner => isSignificantExpr inner  -- unwrap mdata
-    | .app .. => isIfThenElse e || isMatchExpr e
-    | _ => false
+  LeanDag.DataFlow.isSignificantExpr termInfo.expr
 
-/-- Get the node kind for an expression. -/
+/-- Convert DataFlow.NodeKind to local NodeKind. -/
+def convertNodeKind : LeanDag.DataFlow.NodeKind → NodeKind
+  | .binding _ => .letBinding
+  | .lambda _ => .lambda
+  | .branch label =>
+    if label == "then" then .thenBranch
+    else if label == "else" then .elseBranch
+    else .matchArm
+  | .condition => .ifCondition
+  | .conditionPart _ => .conditionPart
+  | .matchScrutinee => .matchExpr
+  | .result => .other
+
+/-- Get the node kind for an expression using rule-based detection.
+    Uses the rule's `primaryKind` field to determine the node kind. -/
 def getNodeKind (e : Expr) : NodeKind :=
-  match e with
-  | .letE .. => .letBinding
-  | .lam .. => .lambda
-  | .mdata _ inner => getNodeKind inner
-  | .app .. =>
-    if isIfThenElse e then .ifCondition
-    else if isMatchExpr e then .matchExpr
-    else .other
-  | _ => .other
+  -- Find matching rule to determine node kind
+  let matchingRule := builtinRules.find? fun r => r.appliesTo e
+  match matchingRule with
+  | some r => convertNodeKind r.primaryKind
+  | none => .other
 
 /-- Collect TermInfo nodes from InfoTree using foldInfo. -/
 def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
@@ -289,20 +212,9 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
         pure (← ppExprWithInfos ppCtx ty).fmt.pretty
 
       -- Flatten condition into parts (e.g., a && b && c → [a, b, c])
-      -- For Bool conditions: ite uses `@Eq Bool boolExpr true` as the Prop
-      -- So we extract args[1] which is the actual Bool expression
-      let condFn := (unwrapMdata cond).getAppFn
-      let condFnName := match condFn with
-        | .const name _ => name.toString
-        | _ => "not-a-const"
-      let condArgs := (unwrapMdata cond).getAppArgs
-      -- Eq args: [type, left, right] -> we want left (the Bool expr)
-      let boolExpr := if condFnName == "Eq" && condArgs.size >= 2 then condArgs[1]! else cond
-      let boolFn := (unwrapMdata boolExpr).getAppFn
-      let boolFnName := match boolFn with
-        | .const name _ => name.toString
-        | _ => "not-a-const"
-      _ ← logToFile s!"    condition fn: {condFnName}, boolExpr fn: {boolFnName}, isConjunction(bool): {isConjunction boolExpr}"
+      -- Use extractBoolCondition to handle `@Eq Bool boolExpr true` patterns
+      let boolExpr := extractBoolCondition cond
+      _ ← logToFile s!"    isConjunction(bool): {isConjunction boolExpr}"
 
       let condParts := flattenConjunction boolExpr
       _ ← logToFile s!"    condParts.length: {condParts.length}"
@@ -595,4 +507,4 @@ def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position) :
 
   return some dag
 
-end LeanDag.FunctionalDagBuilder
+end LeanDag.DataFlow.Builder

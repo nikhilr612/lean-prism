@@ -5,7 +5,7 @@ import Tests.Harness
 
 namespace Tests.Unit.FunctionalDagTestHarness
 
-open Lean Elab Command Meta LeanDag LeanDag.FunctionalDagBuilder Tests.Harness
+open Lean Elab Command Meta LeanDag LeanDag.DataFlow.Builder Tests.Harness
 
 /-! ## Test Harness for FunctionalDagBuilder
 

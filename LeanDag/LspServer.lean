@@ -7,12 +7,12 @@ import LeanDag.TcpServer
 import LeanDag.InfoTreeParser
 import LeanDag.DagBuilder
 import LeanDag.Logging
-import LeanDag.FunctionalDagBuilder
+import LeanDag.DataFlow.Builder
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
 open LeanDag.InfoTreeParser
-open LeanDag.FunctionalDagBuilder (computeFunctionalDag isTermModeTree)
+open LeanDag.DataFlow.Builder (computeFunctionalDag isTermModeTree)
 
 namespace LeanDag
 
