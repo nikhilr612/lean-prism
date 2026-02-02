@@ -228,9 +228,13 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
         pure (← ppExprWithInfos ppCtx thenBr).fmt.pretty
       let elseStr ← ctx.runMetaM lctx do
         pure (← ppExprWithInfos ppCtx elseBr).fmt.pretty
-      let inferredTypeStr ← ctx.runMetaM lctx do
-        let ty ← Meta.inferType termInfo.expr
-        pure (← ppExprWithInfos ppCtx ty).fmt.pretty
+      -- Use expected type from elaboration context if available
+      let typeStr ← ctx.runMetaM lctx do
+        match termInfo.expectedType? with
+        | some expectedTy => pure (← ppExprWithInfos ppCtx expectedTy).fmt.pretty
+        | none =>
+          let ty ← Meta.inferType termInfo.expr
+          pure (← ppExprWithInfos ppCtx ty).fmt.pretty
 
       -- Flatten condition into parts (e.g., a && b && c → [a, b, c])
       -- Use extractBoolCondition to handle `@Eq Bool boolExpr true` patterns
@@ -263,7 +267,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
       let condStep : ParsedTermStep := {
         expression := "if ..."
         bindings := bindings
-        expectedType := some inferredTypeStr
+        expectedType := some typeStr
         isBinder := false
         position := ⟨lspPos.line, lspPos.character + condParts.length⟩
         depth := condParts.length
@@ -275,7 +279,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
       let thenStep : ParsedTermStep := {
         expression := thenStr
         bindings := bindings
-        expectedType := some inferredTypeStr
+        expectedType := some typeStr
         isBinder := false
         position := ⟨lspPos.line + 1, lspPos.character + 2⟩
         depth := condParts.length + 1
@@ -287,7 +291,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
       let elseStep : ParsedTermStep := {
         expression := elseStr
         bindings := bindings
-        expectedType := some inferredTypeStr
+        expectedType := some typeStr
         isBinder := false
         position := ⟨lspPos.line + 2, lspPos.character + 2⟩
         depth := condParts.length + 1
@@ -299,14 +303,21 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
     else
       -- Regular node (let binding, lambda, etc.)
       let exprStr := (← ppExprWithInfos ppCtx termInfo.expr).fmt.pretty
-      let inferredTypeStr ← ctx.runMetaM lctx do
-        let ty ← Meta.inferType termInfo.expr
-        pure (← ppExprWithInfos ppCtx ty).fmt.pretty
+      -- Use expected type from elaboration context if available, otherwise infer
+      let typeStr ← ctx.runMetaM lctx do
+        match termInfo.expectedType? with
+        | some expectedTy =>
+          -- Use the expected type from elaboration (what we need to construct)
+          pure (← ppExprWithInfos ppCtx expectedTy).fmt.pretty
+        | none =>
+          -- Fall back to inferred type
+          let ty ← Meta.inferType termInfo.expr
+          pure (← ppExprWithInfos ppCtx ty).fmt.pretty
 
       let step : ParsedTermStep := {
         expression := exprStr
         bindings := bindings
-        expectedType := some inferredTypeStr
+        expectedType := some typeStr
         isBinder := termInfo.isBinder
         position := lspPos
         depth := 0
