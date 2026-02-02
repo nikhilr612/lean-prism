@@ -215,9 +215,12 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
   RequestM.withWaitFindSnapAtPos position fun snap => do
     if isTermModeTree snap.infoTree then
       let functionalDag ← computeFunctionalDag snap position
+      let nodeCount := functionalDag.map (·.nodes.size) |>.getD 0
+      logToFile s!"  broadcasting functionalDag: nodes={nodeCount}"
       srv.broadcast (.functionalDag (uri := uri) (position := position) (dag := functionalDag))
     else
       let proofDag ← computeProofDag snap position
+      logToFile s!"  broadcasting proofDag"
       srv.broadcast (.proofDag (uri := uri) (position := position) (dag := proofDag))
 
 builtin_initialize

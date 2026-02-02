@@ -18,6 +18,8 @@ target «protocol-schema» pkg : System.FilePath := do
   let path := pkg.dir / "protocol-schema.json"
   inputTextFile path
 
+
+@[default_target]
 lean_lib «LeanDag» where
   precompileModules := true
   extraDepTargets := #[`«protocol-schema»]
@@ -38,7 +40,6 @@ lean_lib «Tests» where
 
 /-! ## Executables -/
 
-@[default_target]
 lean_exe «lean-dag» where
   root := `Main
   supportInterpreter := true
