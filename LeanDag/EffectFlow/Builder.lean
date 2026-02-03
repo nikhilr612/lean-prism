@@ -2,6 +2,7 @@ import Lean
 import Lean.Meta.Basic
 import LeanDag.Protocol
 import LeanDag.Graph
+import LeanDag.NameUtils
 import LeanDag.EffectFlow.Traverse
 
 /-!
@@ -16,6 +17,43 @@ open Lean Elab Server Meta
 open LeanDag.Graph.MetaKey
 
 namespace LeanDag.EffectFlow.Builder
+
+/-! ## Binding Extraction -/
+
+/-- Determine the binding kind from LocalDecl. -/
+def bindingKindFromDecl (decl : LocalDecl) : BindingKind :=
+  match decl.binderInfo with
+  | .default => if decl.value?.isSome then .letBind else .funParam
+  | .implicit | .strictImplicit => .funParam
+  | .instImplicit => .funParam
+
+/-- Format a local declaration to LocalBinding for the protocol. -/
+def formatBinding (ppCtx : PPContext) (decl : LocalDecl) (_fileUri : String)
+    : IO LocalBinding := do
+  let typeStr := (← ppExprWithInfos ppCtx decl.type).fmt.pretty
+  let valueStr ← decl.value?.mapM fun v => do pure (← ppExprWithInfos ppCtx v).fmt.pretty
+  return {
+    name := decl.userName.toString
+    type := .plain typeStr
+    value := valueStr.map AnnotatedTextTree.plain
+    id := decl.fvarId.name.toString
+    bindingKind := bindingKindFromDecl decl
+    isImplicit := decl.binderInfo == .implicit || decl.binderInfo == .strictImplicit
+    isInstance := decl.binderInfo == .instImplicit
+    navigationLocations := none
+  }
+
+/-- Extract function parameters from LocalContext. -/
+def extractInitialContext (ppCtx : PPContext) (lctx : LocalContext) (fileUri : String)
+    : IO (Array LocalBinding) := do
+  let mut bindings : Array LocalBinding := #[]
+  for decl in lctx do
+    if decl.isAuxDecl || decl.isImplementationDetail then continue
+    let binding ← formatBinding ppCtx decl fileUri
+    -- Only include function parameters (not let bindings)
+    if binding.bindingKind == .funParam then
+      bindings := bindings.push binding
+  return bindings
 
 /-! ## Node Conversion -/
 
@@ -70,7 +108,8 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
 
 /-- Build a GenericDag from effect analysis results. -/
 def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMap)
-    (definitionName : Option String) (position : Lsp.Position)
+    (definitionName : Option String) (definitionType : Option AnnotatedTextTree)
+    (initialContext : Array LocalBinding) (_position : Lsp.Position)
     : IO GenericDag := do
   -- Convert all nodes
   let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text
@@ -85,8 +124,8 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
   return {
     displayStyle := .effectflow
     definitionName := definitionName
-    definitionType := none
-    initialContext := #[]
+    definitionType := definitionType
+    initialContext := initialContext
     nodes := graphNodes
     rootNodeId := rootNodeId
     currentNodeId := currentNodeId
@@ -110,6 +149,7 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
     : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
   let text := doc.meta.text
+  let fileUri := doc.meta.uri
 
   -- Check if this contains effectful code
   unless isEffectfulTree snap.infoTree do
@@ -143,19 +183,21 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
     return none
 
   -- Get definition name from InfoTree
-  let definitionName := snap.infoTree.foldInfo (init := none) fun _ info acc =>
-    match info with
-    | .ofCommandInfo cmdInfo =>
-      match cmdInfo.stx.find? (·.isOfKind `Lean.Parser.Command.declaration) with
-      | some decl =>
-        let nameStx := decl.find? fun s => s.isOfKind `Lean.Parser.Command.declId
-        nameStx.bind (·[0].getId.toString)
-      | none => acc
-    | _ => acc
+  let definitionName := getDefinitionName snap.infoTree
 
-  -- Build the DAG
+  -- Build the DAG with context
   let ppCtx := ctx.toPPContext lctx
-  let dag ← buildEffectDag nodes ppCtx text definitionName position
+
+  -- Extract initial context (function parameters)
+  let initialContext ← extractInitialContext ppCtx lctx fileUri
+
+  -- Get the definition type (the type of the monadic computation)
+  let definitionType ← ctx.runMetaM lctx do
+    let ty ← Meta.inferType termInfo.expr
+    let tyStr := (← ppExprWithInfos ppCtx ty).fmt.pretty
+    return some (AnnotatedTextTree.plain tyStr)
+
+  let dag ← buildEffectDag nodes ppCtx text definitionName definitionType initialContext position
 
   return some dag
 
