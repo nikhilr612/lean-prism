@@ -80,14 +80,6 @@ instance : ToString AnnotatedTextTree where
 /-- Allow strings to be used where AnnotatedTextTree is expected. -/
 instance : Coe String AnnotatedTextTree := ⟨AnnotatedTextTree.text⟩
 
-/-! ## BEq instances for node types -/
-
-instance : BEq ProofDagTacticNode where
-  beq a b := a.id == b.id
-
-instance : BEq CompleteProofDag where
-  beq a b := a.nodes.toList == b.nodes.toList && a.rootNodeId == b.rootNodeId && a.orphans == b.orphans
-
 /-! ## GraphNode and GenericDag instances -/
 
 instance : BEq GraphEdge where

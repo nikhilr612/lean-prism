@@ -134,17 +134,17 @@ structure GetProofDagParams where
   deriving FromJson, ToJson
 
 structure GetProofDagResult where
-  proofDag : CompleteProofDag
+  dag : GenericDag
   version  : Nat := 5
   deriving FromJson, ToJson
 
 /-! ## Proof DAG Computation -/
 
 /-- Compute proof DAG from snapshot. -/
-def computeProofDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option CompleteProofDag) := do
+def computeProofDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
   let some result ← parseInfoTree snap.infoTree | return none
   let definitionName := getDefinitionName snap.infoTree
-  return some (LeanDag.SemanticTableau.CompleteProofDag.build result.steps position definitionName)
+  return some (LeanDag.SemanticTableau.GenericDag.buildProof result.steps position definitionName)
 
 /-! ## RPC Handler -/
 
@@ -152,14 +152,14 @@ def computeProofDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Opti
 def getProofDag (params : GetProofDagParams) : RequestM (RequestTask GetProofDagResult) := do
   RequestM.withWaitFindSnapAtPos params.position fun snap => do
     match ← computeProofDag snap params.position with
-    | some proofDag => return { proofDag }
-    | none => return { proofDag := { initialProofState := {} } }
+    | some dag => return { dag }
+    | none => return { dag := { displayStyle := .proof, nodes := #[] } }
 
 /-! ## Standalone Binary Support -/
 
 builtin_initialize
   Lean.Server.registerBuiltinRpcProcedure
-    `LeanDag.getCompleteProofDag GetProofDagParams GetProofDagResult getProofDag
+    `LeanDag.getProofDag GetProofDagParams GetProofDagResult getProofDag
 
 /-! ## Proof DAG Broadcasting
 
@@ -182,8 +182,8 @@ def rebroadcastProofDag : RequestM (RequestTask Unit) := do
       let dag ← computeFunctionalDag snap position
       srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
     else
-      let proofDag ← computeProofDag snap position
-      srv.broadcast (.proofDag (uri := uri) (position := position) (dag := proofDag))
+      let dag ← computeProofDag snap position
+      srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
 
 /-- Compute and broadcast proof DAG when hover request is received. -/
 def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask Unit) := do
@@ -219,9 +219,10 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
       logToFile s!"  broadcasting dag (dataflow): nodes={nodeCount}"
       srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
     else
-      let proofDag ← computeProofDag snap position
-      logToFile s!"  broadcasting proofDag"
-      srv.broadcast (.proofDag (uri := uri) (position := position) (dag := proofDag))
+      let dag ← computeProofDag snap position
+      let nodeCount := dag.map (·.nodes.size) |>.getD 0
+      logToFile s!"  broadcasting dag (proof): nodes={nodeCount}"
+      srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/hover" Lsp.HoverParams (Option Lsp.Hover)
