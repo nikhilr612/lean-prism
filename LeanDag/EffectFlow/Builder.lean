@@ -134,6 +134,13 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
             bestLine := lspPos.line
     bestNode.map (·.id)
 
+  logToFile s!"[EffectFlow] --- currentNodeId selection ---"
+  logToFile s!"[EffectFlow]   Cursor at line {cursorPosition.line + 1}"
+  logToFile s!"[EffectFlow]   Selected currentNodeId: {currentNodeId.map toString |>.getD "none"}"
+  if let some nodeId := currentNodeId then
+    if let some node := nodes.find? (·.id == nodeId) then
+      logToFile s!"[EffectFlow]   Selected node kind: {node.kind}"
+
   return {
     displayStyle := .effectflow
     definitionName := definitionName
@@ -224,16 +231,37 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
     analyze termInfo.expr lctx allPositions
 
   -- DEBUG: Log position assignment results
+  logToFile s!"[EffectFlow] ========================================="
   logToFile s!"[EffectFlow] === Position Debug ==="
-  logToFile s!"[EffectFlow] InfoTree positions: {allPositions.size}, Nodes: {nodes.size}"
+  logToFile s!"[EffectFlow] InfoTree positions: {allPositions.size}, Nodes created: {nodes.size}"
+
+  -- Log InfoTree positions with their head constants (grouped by head constant)
+  logToFile s!"[EffectFlow] --- InfoTree positions (sorted by line) ---"
+  for (expr, byteOffset) in allPositions do
+    let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
+    let headName := match expr.getAppFn with
+      | .const n _ => toString n
+      | .fvar id => s!"fvar:{id.name}"
+      | other => s!"other:{other.ctorName}"
+    logToFile s!"[EffectFlow]   byte {byteOffset} (line {lspPos.line + 1}): {headName}"
+
+  logToFile s!"[EffectFlow] --- Node position results ---"
+  let nodesWithPos := nodes.filter (·.position.isSome)
+  let nodesWithoutPos := nodes.filter (·.position.isNone)
   for node in nodes do
     let posStr := match node.position with
       | some p =>
         let lspPos := text.utf8PosToLspPos ⟨p⟩
-        s!"line {lspPos.line + 1}"
+        s!"line {lspPos.line + 1} (byte {p})"
       | none => "NONE"
-    logToFile s!"[EffectFlow] Node {node.id} ({node.kind}): pos={posStr}"
+    logToFile s!"[EffectFlow]   Node {node.id} ({node.kind}): pos={posStr}"
+
+  logToFile s!"[EffectFlow] --- Summary ---"
+  logToFile s!"[EffectFlow]   Nodes with positions: {nodesWithPos.size}/{nodes.size}"
+  if nodesWithoutPos.size > 0 then
+    logToFile s!"[EffectFlow]   MISSING positions for: {nodesWithoutPos.map (fun n => s!"{n.id}({n.kind})") |> Array.toList |> String.intercalate ", "}"
   logToFile s!"[EffectFlow] Cursor: line {position.line + 1}"
+  logToFile s!"[EffectFlow] ========================================="
 
   if nodes.isEmpty then
     return none

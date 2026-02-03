@@ -60,3 +60,8 @@ lean_exe «lean-dag-tests» where
   root := `Tests.Main
   supportInterpreter := true
   extraDepTargets := #[`«lean-dag-bin»]
+
+/-- Run effect flow position tests only -/
+lean_exe «lean-dag-effect-tests» where
+  root := `Tests.Unit.RunEffectFlowTests
+  supportInterpreter := true
