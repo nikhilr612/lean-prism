@@ -208,6 +208,13 @@ def monadBindRule : EffectRule where
       | .lam name _ _ _ => some name.toString
       | _ => none
 
+    -- For bind `let x ← ma; ...`:
+    -- Forward: what ma produces (the value bound to x)
+    -- Backward: what flows back when the effect completes
+    let bindingInfo := match bindingLabel with
+      | some name => s!"→ {name}"
+      | none => ""
+
     return some {
       kind := effectBind
       stateEffect := .none  -- Bind itself doesn't have a direct state effect
@@ -215,8 +222,10 @@ def monadBindRule : EffectRule where
         (ma, dataFlow, none),
         (f, dataFlow, bindingLabel)
       ]
-      forwardDesc := "fwd_f ∘ fwd_ma"   -- Sequence forward functions
-      backwardDesc := "bwd_ma ∘ bwd_f"  -- Compose backward in reverse
+      forwardOutput := some ma  -- Show what ma produces
+      givenBack := none
+      forwardDesc := bindingInfo  -- Fallback: show binding name
+      backwardDesc := ""
     }
 
 /-- Rule for throw/error: `throw e`
