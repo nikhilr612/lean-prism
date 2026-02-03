@@ -1,5 +1,5 @@
 import Lean
-import LeanDag.EffectFlow.Extension
+import LeanDag.EffectFlow.RuleRegistry
 import LeanDag.Graph
 
 /-!
@@ -16,7 +16,7 @@ open Lean Meta
 open LeanDag.Graph.EffectKind
 open LeanDag.Graph.EdgeKind
 
-namespace LeanDag.EffectFlow.Builtin
+namespace LeanDag.EffectFlow.MonadPatterns
 
 /-! ## Helper Functions -/
 
@@ -112,7 +112,7 @@ def isPure (e : Expr) : Bool :=
 
 /-- Rule for state get operations: `get` / `StateT.get` -/
 def stateGetRule : EffectRule where
-  name := `LeanDag.EffectFlow.Builtin.stateGet
+  name := `LeanDag.EffectFlow.MonadPatterns.stateGet
   priority := 100
   appliesTo := isStateGet
   analyze _ _ := do
@@ -124,7 +124,7 @@ def stateGetRule : EffectRule where
 
 /-- Rule for state set operations: `set v` / `StateT.set v` -/
 def statePutRule : EffectRule where
-  name := `LeanDag.EffectFlow.Builtin.statePut
+  name := `LeanDag.EffectFlow.MonadPatterns.statePut
   priority := 100
   appliesTo := isStatePut
   analyze e _ := do
@@ -144,7 +144,7 @@ def statePutRule : EffectRule where
 
 /-- Rule for state modify operations: `modify f` -/
 def stateModifyRule : EffectRule where
-  name := `LeanDag.EffectFlow.Builtin.stateModify
+  name := `LeanDag.EffectFlow.MonadPatterns.stateModify
   priority := 100
   appliesTo := isStateModify
   analyze e _ := do
@@ -159,7 +159,7 @@ def stateModifyRule : EffectRule where
 
 /-- Rule for monadic bind: `ma >>= f` or `do x ← ma; ...` -/
 def monadBindRule : EffectRule where
-  name := `LeanDag.EffectFlow.Builtin.bind
+  name := `LeanDag.EffectFlow.MonadPatterns.bind
   priority := 90
   appliesTo := isMonadBind
   analyze e _ := do
@@ -189,7 +189,7 @@ def monadBindRule : EffectRule where
 
 /-- Rule for throw/error: `throw e` -/
 def throwRule : EffectRule where
-  name := `LeanDag.EffectFlow.Builtin.throw
+  name := `LeanDag.EffectFlow.MonadPatterns.throw
   priority := 100
   appliesTo := isThrow
   analyze e _ := do
@@ -204,7 +204,7 @@ def throwRule : EffectRule where
 
 /-- Rule for catch/tryCatch: `tryCatch ma handler` -/
 def catchRule : EffectRule where
-  name := `LeanDag.EffectFlow.Builtin.catch
+  name := `LeanDag.EffectFlow.MonadPatterns.catch
   priority := 100
   appliesTo := isCatch
   analyze e _ := do
@@ -228,7 +228,7 @@ def catchRule : EffectRule where
 
 /-- Rule for pure/return: `pure a` -/
 def pureRule : EffectRule where
-  name := `LeanDag.EffectFlow.Builtin.pure
+  name := `LeanDag.EffectFlow.MonadPatterns.pure
   priority := 80  -- Lower priority so bind matches first
   appliesTo := isPure
   analyze e _ := do
@@ -241,11 +241,11 @@ def pureRule : EffectRule where
       backward := "id"
     }
 
-/-! ## Rule Collection -/
+/-! ## Rule Registration -/
 
-/-- All built-in effect rules, sorted by priority (highest first). -/
-def builtinRules : Array EffectRule :=
-  #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, throwRule, catchRule, pureRule]
-    |>.insertionSort fun r1 r2 => r1.priority > r2.priority
+/-- Register all built-in effect rules at module load time. -/
+initialize do
+  for rule in #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, throwRule, catchRule, pureRule] do
+    registerRule rule
 
-end LeanDag.EffectFlow.Builtin
+end LeanDag.EffectFlow.MonadPatterns

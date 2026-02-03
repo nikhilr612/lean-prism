@@ -1,7 +1,7 @@
-import LeanDag.DataFlow.Core
+import LeanDag.DataFlow.Types
 import LeanDag.DataFlow.Rule
-import LeanDag.DataFlow.Extension
-import LeanDag.DataFlow.Builtin
+import LeanDag.DataFlow.RuleRegistry
+import LeanDag.DataFlow.TermPatterns
 import LeanDag.DataFlow.Traverse
 import LeanDag.DataFlow.Builder
 

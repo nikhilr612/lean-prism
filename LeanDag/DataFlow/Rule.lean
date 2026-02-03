@@ -1,5 +1,5 @@
 import Lean
-import LeanDag.DataFlow.Core
+import LeanDag.DataFlow.Types
 
 /-!
 # Data Flow Decomposition Rules

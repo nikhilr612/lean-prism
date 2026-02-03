@@ -1,6 +1,6 @@
 import Lean
-import LeanDag.EffectFlow.Extension
-import LeanDag.EffectFlow.Builtin
+import LeanDag.EffectFlow.RuleRegistry
+import LeanDag.EffectFlow.MonadPatterns
 
 /-!
 # Effect Flow Expression Traversal
@@ -73,8 +73,8 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
   if state.depth >= state.maxDepth then
     return none
 
-  -- Find matching rule
-  let rule? ← findRuleWithBuiltin e Builtin.builtinRules
+  -- Find matching rule from registry
+  let rule? ← findRule e
 
   match rule? with
   | some rule =>
@@ -154,12 +154,12 @@ def analyze (e : Expr) (lctx : LocalContext) (maxDepth : Nat := 100) : MetaM (Ar
 /-- Check if an expression is "significant" for effect flow visualization.
     We want monadic operations, not internal elaboration details. -/
 def isSignificantEffectExpr (e : Expr) : Bool :=
-  Builtin.isMonadBind e ||
-  Builtin.isStateGet e ||
-  Builtin.isStatePut e ||
-  Builtin.isStateModify e ||
-  Builtin.isThrow e ||
-  Builtin.isCatch e ||
-  Builtin.isPure e
+  MonadPatterns.isMonadBind e ||
+  MonadPatterns.isStateGet e ||
+  MonadPatterns.isStatePut e ||
+  MonadPatterns.isStateModify e ||
+  MonadPatterns.isThrow e ||
+  MonadPatterns.isCatch e ||
+  MonadPatterns.isPure e
 
 end LeanDag.EffectFlow

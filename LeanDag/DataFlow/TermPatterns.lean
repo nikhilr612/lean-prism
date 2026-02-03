@@ -1,5 +1,5 @@
 import Lean
-import LeanDag.DataFlow.Extension
+import LeanDag.DataFlow.RuleRegistry
 
 /-!
 # Built-in Decomposition Rules
@@ -17,7 +17,7 @@ overridden by user-defined rules with higher priority.
 
 open Lean Meta
 
-namespace LeanDag.DataFlow.Builtin
+namespace LeanDag.DataFlow.TermPatterns
 
 /-! ## Helper Functions -/
 
@@ -127,7 +127,7 @@ def extractBoolCondition (cond : Expr) : Expr :=
 
 /-- Rule for let bindings: `let x := v; body` -/
 def letRule : Rule where
-  name := `LeanDag.DataFlow.Builtin.let
+  name := `LeanDag.DataFlow.TermPatterns.let
   priority := 100
   primaryKind := .binding `x  -- Placeholder name, actual name comes from decompose
   appliesTo e := e.isLet
@@ -140,7 +140,7 @@ def letRule : Rule where
 
 /-- Rule for lambda abstractions: `fun x => body` -/
 def lambdaRule : Rule where
-  name := `LeanDag.DataFlow.Builtin.lambda
+  name := `LeanDag.DataFlow.TermPatterns.lambda
   priority := 100
   primaryKind := .lambda `x  -- Placeholder name, actual name comes from decompose
   appliesTo e := e.isLambda
@@ -153,7 +153,7 @@ def lambdaRule : Rule where
 
 /-- Rule for if-then-else expressions. -/
 def ifThenElseRule : Rule where
-  name := `LeanDag.DataFlow.Builtin.ifThenElse
+  name := `LeanDag.DataFlow.TermPatterns.ifThenElse
   priority := 90
   primaryKind := .condition
   appliesTo := isIfThenElse
@@ -183,7 +183,7 @@ def ifThenElseRule : Rule where
     Only applies when used as a standalone expression, not inside if-then-else condition.
     Lower priority than ifThenElse to avoid double-processing conditions. -/
 def conjunctionRule : Rule where
-  name := `LeanDag.DataFlow.Builtin.conjunction
+  name := `LeanDag.DataFlow.TermPatterns.conjunction
   priority := 80  -- Lower than ifThenElse
   primaryKind := .conditionPart 0
   appliesTo e := isConjunction e && !isIfThenElse e
@@ -195,7 +195,7 @@ def conjunctionRule : Rule where
 
 /-- Rule for match expressions. -/
 def matchRule : Rule where
-  name := `LeanDag.DataFlow.Builtin.match
+  name := `LeanDag.DataFlow.TermPatterns.match
   priority := 90
   primaryKind := .matchScrutinee
   appliesTo := isMatchExpr
@@ -217,11 +217,11 @@ def matchRule : Rule where
 
     return some { nodes, children := some arms }
 
-/-! ## Rule Collection -/
+/-! ## Rule Registration -/
 
-/-- All built-in rules, sorted by priority (highest first). -/
-def builtinRules : Array Rule :=
-  #[letRule, lambdaRule, ifThenElseRule, conjunctionRule, matchRule]
-    |>.insertionSort fun r1 r2 => r1.priority > r2.priority
+/-- Register all built-in decomposition rules at module load time. -/
+initialize do
+  for rule in #[letRule, lambdaRule, ifThenElseRule, conjunctionRule, matchRule] do
+    registerRule rule
 
-end LeanDag.DataFlow.Builtin
+end LeanDag.DataFlow.TermPatterns

@@ -7,6 +7,7 @@ import LeanDag.TcpServer
 import LeanDag.SemanticTableau
 import LeanDag.Logging
 import LeanDag.DataFlow.Builder
+import LeanDag.EffectFlow.Builder
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
@@ -167,6 +168,37 @@ Chain onto textDocument/hover to compute and broadcast proof DAG to TUI clients.
 This uses the same worker that already has elaboration cached, avoiding redundant work.
 -/
 
+/-- Classification of InfoTree for DAG dispatch. -/
+inductive TreeKind
+  | proof      -- Tactic-mode proof
+  | effectflow -- Term-mode with monadic effects
+  | dataflow   -- Pure term-mode (functional style)
+  deriving Repr
+
+/-- Classify an InfoTree to determine which DAG style to use. -/
+def classifyTree (tree : InfoTree) : TreeKind :=
+  if isTermModeTree tree then
+    if EffectFlow.Builder.isEffectfulTree tree then .effectflow else .dataflow
+  else
+    .proof
+
+/-- Compute DAG based on tree classification. -/
+def computeDagForKind (kind : TreeKind) (snap : Snapshot) (position : Lsp.Position)
+    : RequestM (Option GenericDag) :=
+  match kind with
+  | .proof      => computeProofDag snap position
+  | .effectflow => EffectFlow.Builder.computeEffectFlowDag snap position
+  | .dataflow   => computeFunctionalDag snap position
+
+/-- Broadcast DAG to TUI server with logging. -/
+def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)
+    (dag : Option GenericDag) (kind : TreeKind) : IO Unit := do
+  let kindName := match kind with
+    | .proof => "proof" | .effectflow => "effectflow" | .dataflow => "dataflow"
+  let nodeCount := dag.map (·.nodes.size) |>.getD 0
+  logToFile s!"  broadcasting dag ({kindName}): nodes={nodeCount}"
+  srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
+
 /-- Rebroadcast proof DAG at cached cursor position after document changes. -/
 def rebroadcastProofDag : RequestM (RequestTask Unit) := do
   let some (uri, position) ← lastCursorRef.get | return .pure ()
@@ -174,16 +206,12 @@ def rebroadcastProofDag : RequestM (RequestTask Unit) := do
   -- Only rebroadcast if same document
   if doc.meta.uri != uri then return .pure ()
 
-  let srv? ← ensureTuiServer (some (toString uri))
-  let some srv := srv? | return .pure ()
+  let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   RequestM.withWaitFindSnapAtPos position fun snap => do
-    if isTermModeTree snap.infoTree then
-      let dag ← computeFunctionalDag snap position
-      srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
-    else
-      let dag ← computeProofDag snap position
-      srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
+    let kind := classifyTree snap.infoTree
+    let dag ← computeDagForKind kind snap position
+    broadcastDag srv uri position dag kind
 
 /-- Compute and broadcast proof DAG when hover request is received. -/
 def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask Unit) := do
@@ -195,8 +223,7 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
   lastCursorRef.set (some (uri, position))
 
   -- Ensure TCP server is running and get reference
-  let srv? ← ensureTuiServer (some (toString uri))
-  let some srv := srv? | return .pure ()
+  let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   -- Broadcast cursor position immediately
   let cursorInfo : EditorCursorPosition := { uri, position, method := "hover" }
@@ -211,18 +238,10 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
     logToFile "Captured serverRequestEmitter and set navigate handler"
 
   -- Compute and broadcast DAG using cached elaboration
-  -- Try functional DAG for term-mode, fall back to proof DAG for tactic-mode
   RequestM.withWaitFindSnapAtPos position fun snap => do
-    if isTermModeTree snap.infoTree then
-      let dag ← computeFunctionalDag snap position
-      let nodeCount := dag.map (·.nodes.size) |>.getD 0
-      logToFile s!"  broadcasting dag (dataflow): nodes={nodeCount}"
-      srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
-    else
-      let dag ← computeProofDag snap position
-      let nodeCount := dag.map (·.nodes.size) |>.getD 0
-      logToFile s!"  broadcasting dag (proof): nodes={nodeCount}"
-      srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
+    let kind := classifyTree snap.infoTree
+    let dag ← computeDagForKind kind snap position
+    broadcastDag srv uri position dag kind
 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/hover" Lsp.HoverParams (Option Lsp.Hover)

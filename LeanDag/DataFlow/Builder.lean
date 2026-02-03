@@ -4,15 +4,15 @@ import LeanDag.Protocol
 import LeanDag.Graph
 import LeanDag.NameUtils
 import LeanDag.Logging
-import LeanDag.DataFlow.Core
-import LeanDag.DataFlow.Builtin
+import LeanDag.DataFlow.Types
+import LeanDag.DataFlow.TermPatterns
 import LeanDag.DataFlow.Traverse
 
 open Lean Elab Server Meta
 open LeanDag (logToFile getDefinitionName)
 open LeanDag.Graph.DataFlowKind
-open LeanDag.DataFlow.Builtin (unwrapMdata isIfThenElse getIfThenElseBranches
-  isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition builtinRules)
+open LeanDag.DataFlow.TermPatterns (unwrapMdata isIfThenElse getIfThenElseBranches
+  isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition)
 
 namespace LeanDag.DataFlow.Builder
 
@@ -160,14 +160,14 @@ def convertNodeKind : LeanDag.DataFlow.NodeKind → NodeKind
   | .matchScrutinee => .matchExpr
   | .result => .other
 
-/-- Get the node kind for an expression using rule-based detection.
-    Uses the rule's `primaryKind` field to determine the node kind. -/
+/-- Get the node kind for an expression using pattern detection.
+    Uses the pattern detection functions to determine the node kind. -/
 def getNodeKind (e : Expr) : NodeKind :=
-  -- Find matching rule to determine node kind
-  let matchingRule := builtinRules.find? fun r => r.appliesTo e
-  match matchingRule with
-  | some r => convertNodeKind r.primaryKind
-  | none => .other
+  if e.isLet then .letBinding
+  else if e.isLambda then .lambda
+  else if TermPatterns.isIfThenElse e then .ifCondition
+  else if TermPatterns.isMatchExpr e then .matchExpr
+  else .other
 
 /-- Collect TermInfo nodes from InfoTree using foldInfo. -/
 def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)

@@ -1,6 +1,6 @@
 import Lean
-import LeanDag.DataFlow.Extension
-import LeanDag.DataFlow.Builtin
+import LeanDag.DataFlow.RuleRegistry
+import LeanDag.DataFlow.TermPatterns
 
 /-!
 # Data Flow Expression Traversal
@@ -55,8 +55,8 @@ partial def decomposeExpr (e : Expr) (lctx : LocalContext) : TraverseM (Array Pr
   if state.depth >= state.maxDepth then
     return #[]
 
-  -- Find matching rule (check built-in rules first, then environment rules)
-  let rule? ← findRuleWithBuiltin e Builtin.builtinRules
+  -- Find matching rule from registry
+  let rule? ← findRule e
 
   match rule? with
   | some rule =>
@@ -118,7 +118,7 @@ def isSignificantExpr (e : Expr) : Bool :=
   | .letE .. => true
   | .lam .. => true
   | .mdata _ inner => isSignificantExpr inner
-  | .app .. => Builtin.isIfThenElse e || Builtin.isMatchExpr e
+  | .app .. => TermPatterns.isIfThenElse e || TermPatterns.isMatchExpr e
   | _ => false
 
 /-- Decompose only significant expressions, skipping internal details. -/
