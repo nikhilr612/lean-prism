@@ -114,22 +114,23 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
   -- Convert all nodes
   let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text
 
-  -- Find root node (first node with no parent)
-  let rootNodeId := nodes.findIdx? fun n => n.parent.isNone
+  -- Find root node (first node with no parent) - return node ID, not array index
+  let rootNodeId := (nodes.find? fun n => n.parent.isNone).map (·.id)
 
   -- Find current node: the last node whose position is at/before cursor
+  -- Return node ID, not array index
   let currentNodeId := Id.run do
-    let mut bestIdx : Option Nat := none
+    let mut bestNode : Option EffectNode := none
     let mut bestLine : Nat := 0
     for h : i in [:nodes.size] do
       let node := nodes[i]
       if let some byteOffset := node.position then
         let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
         if lspPos.line <= cursorPosition.line then
-          if bestIdx.isNone || lspPos.line >= bestLine then
-            bestIdx := some i
+          if bestNode.isNone || lspPos.line >= bestLine then
+            bestNode := some node
             bestLine := lspPos.line
-    bestIdx
+    bestNode.map (·.id)
 
   return {
     displayStyle := .effectflow
