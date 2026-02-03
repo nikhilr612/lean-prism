@@ -2,6 +2,7 @@ import Lean
 import Lean.Meta.Basic
 import Lean.Meta.CollectMVars
 import LeanDag.Protocol
+import LeanDag.SemanticTableau.Types
 import LeanDag.NameUtils
 
 open Lean Elab Server Lean.Elab

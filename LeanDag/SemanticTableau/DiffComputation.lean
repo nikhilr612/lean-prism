@@ -1,4 +1,5 @@
 import LeanDag.Protocol
+import LeanDag.SemanticTableau.Types
 import Std.Data.HashMap
 import Std.Data.HashSet
 

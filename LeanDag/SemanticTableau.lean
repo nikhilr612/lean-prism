@@ -1,3 +1,4 @@
+import LeanDag.SemanticTableau.Types
 import LeanDag.SemanticTableau.InfoTreeParser
 import LeanDag.SemanticTableau.DiffComputation
 import LeanDag.SemanticTableau.Builder
