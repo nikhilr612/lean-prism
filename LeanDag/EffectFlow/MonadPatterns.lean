@@ -209,8 +209,8 @@ def monadBindRule : EffectRule where
       | _ => none
 
     -- For bind `let x ← ma; ...`:
+    -- Display just ma (e.g., "increment"), not the whole bind expression
     -- Forward: what ma produces (the value bound to x)
-    -- Backward: what flows back when the effect completes
     let bindingInfo := match bindingLabel with
       | some name => s!"→ {name}"
       | none => ""
@@ -222,7 +222,8 @@ def monadBindRule : EffectRule where
         (ma, dataFlow, none),
         (f, dataFlow, bindingLabel)
       ]
-      forwardOutput := some ma  -- Show what ma produces
+      displayExpr := some ma  -- Show just ma, not the whole bind
+      forwardOutput := some ma  -- Forward: what ma produces
       givenBack := none
       forwardDesc := bindingInfo  -- Fallback: show binding name
       backwardDesc := ""

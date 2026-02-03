@@ -24,8 +24,10 @@ namespace LeanDag.EffectFlow
 structure EffectNode where
   /-- Unique node ID -/
   id : Nat
-  /-- The expression at this node -/
+  /-- The expression at this node (full expression for identification) -/
   expr : Expr
+  /-- Expression to display as node content (may differ from expr for bind nodes) -/
+  displayExpr : Expr
   /-- Local context for pretty-printing this expression -/
   lctx : LocalContext
   /-- Node kind (e.g., "stateRead", "effectBind") -/
@@ -119,6 +121,7 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
       let node : EffectNode := {
         id := nodeId
         expr := e
+        displayExpr := result.displayExpr.getD e
         lctx := lctx
         kind := result.kind
         forwardOutput := forwardOutputStr

@@ -47,6 +47,8 @@ structure AnalyzeResult where
   kind : String
   /-- Child expressions with edge metadata -/
   children : Array (Expr × String × Option String) := #[]  -- (expr, edgeKind, edgeLabel)
+  /-- Expression to display as node content (overrides default of showing full expr) -/
+  displayExpr : Option Expr := none
   /-- Forward output expression - what the operation returns (e.g., state for get, () for set) -/
   forwardOutput : Option Expr := none
   /-- Backward/given-back expression - what's returned when effect ends (e.g., new state for set) -/
