@@ -109,7 +109,7 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
 /-- Build a GenericDag from effect analysis results. -/
 def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMap)
     (definitionName : Option String) (definitionType : Option AnnotatedTextTree)
-    (initialContext : Array LocalBinding) (_position : Lsp.Position)
+    (initialContext : Array LocalBinding) (cursorPosition : Lsp.Position)
     : IO GenericDag := do
   -- Convert all nodes
   let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text
@@ -117,9 +117,19 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
   -- Find root node (first node with no parent)
   let rootNodeId := nodes.findIdx? fun n => n.parent.isNone
 
-  -- Find current node (closest to cursor position)
-  -- For now, just use the last node
-  let currentNodeId := if nodes.isEmpty then none else some (nodes.size - 1)
+  -- Find current node: the last node whose position is at/before cursor
+  let currentNodeId := Id.run do
+    let mut bestIdx : Option Nat := none
+    let mut bestLine : Nat := 0
+    for h : i in [:nodes.size] do
+      let node := nodes[i]
+      if let some byteOffset := node.position then
+        let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
+        if lspPos.line <= cursorPosition.line then
+          if bestIdx.isNone || lspPos.line >= bestLine then
+            bestIdx := some i
+            bestLine := lspPos.line
+    bestIdx
 
   return {
     displayStyle := .effectflow
@@ -144,7 +154,10 @@ def isEffectfulTree (infoTree : InfoTree) : Bool :=
     | _ => acc
 
 /-- Compute effect flow DAG from a snapshot and position.
-    Returns None if not effectful code or analysis fails. -/
+    Returns None if not effectful code or analysis fails.
+
+    Strategy: Find the outermost monadic expression that contains the cursor,
+    analyze it fully, then mark which nodes are at/before cursor position. -/
 def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
     : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
@@ -155,26 +168,41 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
   unless isEffectfulTree snap.infoTree do
     return none
 
-  -- Find the relevant TermInfo at the cursor position
-  let termInfo? := snap.infoTree.foldInfo (init := none) fun ctx info acc =>
+  -- Collect all significant effect expressions with their positions and ranges
+  -- We want to find the outermost one that spans the cursor position
+  let candidates := snap.infoTree.foldInfo (init := #[]) fun ctx info acc =>
     match info with
     | .ofTermInfo termInfo =>
       if isSignificantEffectExpr termInfo.expr then
-        match info.pos? with
-        | some pos =>
-          let lspPos := text.utf8PosToLspPos pos
-          -- Check if cursor is near this expression
-          if lspPos.line <= position.line then
-            some (ctx, termInfo)
+        match info.pos?, info.tailPos? with
+        | some startPos, some endPos =>
+          let startLsp := text.utf8PosToLspPos startPos
+          let endLsp := text.utf8PosToLspPos endPos
+          -- Include expressions that start at/before cursor and end at/after cursor
+          -- This finds expressions that "contain" the cursor
+          if startLsp.line <= position.line && endLsp.line >= position.line then
+            acc.push (ctx, termInfo, startLsp, endLsp)
           else acc
-        | none => acc
+        | some startPos, none =>
+          let startLsp := text.utf8PosToLspPos startPos
+          -- If no end position, just check if it starts before cursor
+          if startLsp.line <= position.line then
+            acc.push (ctx, termInfo, startLsp, startLsp)
+          else acc
+        | _, _ => acc
       else acc
     | _ => acc
 
-  let some (ctx, termInfo) := termInfo?
+  -- Sort by start position (ascending) to get outermost first
+  -- The outermost expression starts earliest
+  let sorted := candidates.insertionSort fun (_, _, s1, _) (_, _, s2, _) =>
+    s1.line < s2.line || (s1.line == s2.line && s1.character < s2.character)
+
+  -- Take the first (outermost) candidate
+  let some (ctx, termInfo, _, _) := sorted[0]?
     | return none
 
-  -- Analyze the expression
+  -- Analyze the full expression
   let lctx := termInfo.lctx.sanitizeNames.run' {options := {}}
   let nodes ← ctx.runMetaM lctx do
     analyze termInfo.expr lctx
