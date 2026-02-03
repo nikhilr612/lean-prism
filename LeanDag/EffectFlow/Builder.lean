@@ -1,6 +1,7 @@
 import Lean
 import Lean.Meta.Basic
 import LeanDag.Protocol
+import LeanDag.Logging
 import LeanDag.Graph
 import LeanDag.NameUtils
 import LeanDag.EffectFlow.Traverse
@@ -221,6 +222,18 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
   let lctx := termInfo.lctx.sanitizeNames.run' {options := {}}
   let nodes ← ctx.runMetaM lctx do
     analyze termInfo.expr lctx allPositions
+
+  -- DEBUG: Log position assignment results
+  logToFile s!"[EffectFlow] === Position Debug ==="
+  logToFile s!"[EffectFlow] InfoTree positions: {allPositions.size}, Nodes: {nodes.size}"
+  for node in nodes do
+    let posStr := match node.position with
+      | some p =>
+        let lspPos := text.utf8PosToLspPos ⟨p⟩
+        s!"line {lspPos.line + 1}"
+      | none => "NONE"
+    logToFile s!"[EffectFlow] Node {node.id} ({node.kind}): pos={posStr}"
+  logToFile s!"[EffectFlow] Cursor: line {position.line + 1}"
 
   if nodes.isEmpty then
     return none

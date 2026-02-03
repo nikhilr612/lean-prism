@@ -1,6 +1,7 @@
 import Lean
 import Std.Data.HashMap
 import LeanDag.EffectFlow.RuleRegistry
+import LeanDag.Logging
 import LeanDag.EffectFlow.MonadPatterns
 
 /-!
@@ -126,6 +127,15 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
       -- Find the first unclaimed position that matches the expression
       let state' ← get
       let displayExpr := result.displayExpr.getD e
+
+      -- DEBUG: Log what we're trying to match
+      let displayStr := toString displayExpr
+      let eStr := toString e
+      let displayFn := displayExpr.getAppFn
+      let eFn := e.getAppFn
+      let displayFnName := match displayFn with | .const n _ => some n.toString | _ => none
+      let eFnName := match eFn with | .const n _ => some n.toString | _ => none
+
       -- Find matching position that hasn't been claimed yet
       -- Try displayExpr first, then fall back to full expression e
       let position := state'.allPositions.findSome? (fun (expr, byteOffset) =>
@@ -133,6 +143,12 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
            (Expr.equal displayExpr expr || Expr.equal e expr) then
           some byteOffset
         else none)
+
+      -- Log result
+      if position.isNone then
+        LeanDag.logToFile s!"[EffectFlow] Node {nodeId} ({result.kind}) NO MATCH: displayFn={displayFnName}, eFn={eFnName}"
+        LeanDag.logToFile s!"[EffectFlow]   displayExpr (first 80): {displayStr.take 80}"
+
       -- Claim this position so other nodes don't reuse it
       if let some pos := position then
         modify fun s => { s with claimedPositions := s.claimedPositions.insert pos }
