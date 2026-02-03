@@ -94,4 +94,49 @@ instance : BEq FunctionalDagNode where
 instance : BEq CompleteFunctionalDag where
   beq a b := a.nodes.toList == b.nodes.toList && a.rootNodeId == b.rootNodeId && a.orphans == b.orphans
 
+/-! ## GraphNode and GenericDag instances -/
+
+instance : BEq GraphEdge where
+  beq a b := a.target == b.target && a.label == b.label && a.kind == b.kind
+
+instance : BEq GraphNode where
+  beq a b := a.id == b.id
+
+instance : BEq GenericDag where
+  beq a b := a.nodes == b.nodes && a.rootNodeId == b.rootNodeId && a.displayStyle == b.displayStyle
+
+/-! ## GenericDag Helper Functions -/
+
+/-- Check if GenericDag is empty. -/
+def GenericDag.isEmpty (dag : GenericDag) : Bool :=
+  dag.nodes.isEmpty
+
+/-- Get number of nodes. -/
+def GenericDag.len (dag : GenericDag) : Nat :=
+  dag.nodes.size
+
+/-- Get a node by ID. -/
+def GenericDag.get (dag : GenericDag) (id : Nat) : Option GraphNode :=
+  dag.nodes.find? (·.id == id)
+
+/-- Get the root node. -/
+def GenericDag.rootNode (dag : GenericDag) : Option GraphNode :=
+  dag.rootNodeId.bind dag.get
+
+/-- Get the current node. -/
+def GenericDag.currentNode (dag : GenericDag) : Option GraphNode :=
+  dag.currentNodeId.bind dag.get
+
+/-- Check if this is a proof DAG. -/
+def GenericDag.isProof (dag : GenericDag) : Bool :=
+  dag.displayStyle == .proof
+
+/-- Check if this is a dataflow DAG. -/
+def GenericDag.isDataflow (dag : GenericDag) : Bool :=
+  dag.displayStyle == .dataflow
+
+/-- Check if this is an effectflow DAG. -/
+def GenericDag.isEffectflow (dag : GenericDag) : Bool :=
+  dag.displayStyle == .effectflow
+
 end LeanDag

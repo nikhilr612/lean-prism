@@ -632,6 +632,153 @@
       },
       "additionalProperties": false
     },
+    "DisplayStyle": {
+      "type": "string",
+      "enum": [
+        "proof",
+        "dataflow",
+        "effectflow"
+      ],
+      "description": "The display style determines which TUI mode renders this DAG. 'proof' for tactic-based proof visualization, 'dataflow' for term-mode expression data flow, 'effectflow' for monadic effect flow visualization."
+    },
+    "GraphEdge": {
+      "type": "object",
+      "description": "A directed edge in the graph with optional label and attributes. Used to connect nodes in the unified graph representation.",
+      "x-field-order": ["target", "label", "kind", "attributes"],
+      "properties": {
+        "target": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Target node ID this edge points to."
+        },
+        "label": {
+          "type": "string",
+          "description": "Edge label (e.g., binding name for data flow, branch label for control flow, hypothesis dependency for proofs)."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Edge kind (interpretation depends on display style). For effectflow: 'data_flow', 'control_flow', 'effect_flow', 'error_propagation', 'early_return'."
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Display-style-specific attributes as key-value pairs."
+        }
+      },
+      "required": ["target"],
+      "additionalProperties": false
+    },
+    "GraphNode": {
+      "type": "object",
+      "description": "A node in the unified graph with content, edges, and extensible metadata. Used by all display styles (proof, dataflow, effectflow).",
+      "x-field-order": ["id", "content", "kind", "position", "edges", "parent", "depth", "metadata"],
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unique identifier for this node within the graph."
+        },
+        "content": {
+          "$ref": "#/$defs/AnnotatedTextTree",
+          "description": "Primary content (tactic text, expression, effect operation, etc.)."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Node kind (interpretation depends on display style). For proof: 'tactic'. For dataflow: 'binding', 'lambda', 'branch', 'condition'. For effectflow: 'stateRead', 'stateWrite', 'effectBind', 'effectThrow', 'effectCatch', 'effectReturn', 'pure'."
+        },
+        "position": {
+          "$ref": "#/$defs/LineCharacterPosition",
+          "description": "Source position where this node's expression/tactic appears."
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphEdge"
+          },
+          "default": [],
+          "description": "Outgoing edges to child/dependent nodes."
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Parent node ID. Null for root nodes."
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Depth in the tree/DAG structure."
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Display-style-specific data. For proof: proof_state_before, proof_state_after, hypothesis_dependencies. For dataflow: bindings_before, bindings_after, expected_type. For effectflow: forward, backward, monad_stack."
+        }
+      },
+      "required": ["id", "content", "position"],
+      "additionalProperties": false
+    },
+    "GenericDag": {
+      "type": "object",
+      "description": "Unified DAG representation that can express proof trees, data flow graphs, and effect flow graphs. The display_style field determines which TUI mode renders this DAG and how to interpret the metadata.",
+      "x-field-order": ["display_style", "definition_name", "definition_type", "initial_context", "nodes", "root_node_id", "current_node_id", "orphans", "metadata"],
+      "properties": {
+        "display_style": {
+          "$ref": "#/$defs/DisplayStyle",
+          "description": "Which display mode should render this DAG."
+        },
+        "definition_name": {
+          "type": "string",
+          "description": "The fully qualified name of the definition being visualized."
+        },
+        "definition_type": {
+          "$ref": "#/$defs/AnnotatedTextTree",
+          "description": "The type/signature of the definition."
+        },
+        "initial_context": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalBinding"
+          },
+          "default": [],
+          "description": "Initial hypotheses (for proof mode) or bindings (for term-mode) available at the start."
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphNode"
+          },
+          "default": [],
+          "description": "All nodes in the graph."
+        },
+        "root_node_id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The node ID of the root node."
+        },
+        "current_node_id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The node ID closest to the cursor position."
+        },
+        "orphans": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "default": [],
+          "description": "Node IDs that don't have a parent in the tree structure."
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "DAG-level metadata. For effectflow: monad_stack, state_type, error_type."
+        }
+      },
+      "required": ["display_style", "nodes"],
+      "additionalProperties": false
+    },
     "EditorCursorPosition": {
       "type": "object",
       "description": "Information about the current cursor position in the editor. Sent from the editor to lean-dag to request proof information at that location.",
@@ -805,6 +952,35 @@
           "required": [
             "type",
             "error"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Unified DAG message - dispatches to appropriate TUI mode based on display_style. Can represent proof trees, data flow graphs, or effect flow graphs.",
+          "x-field-order": ["type", "uri", "position", "dag"],
+          "properties": {
+            "type": {
+              "const": "Dag"
+            },
+            "uri": {
+              "type": "string",
+              "format": "uri",
+              "description": "The URI of the document containing the definition."
+            },
+            "position": {
+              "$ref": "#/$defs/LineCharacterPosition",
+              "description": "The cursor position that triggered this DAG extraction."
+            },
+            "dag": {
+              "$ref": "#/$defs/GenericDag",
+              "description": "The unified DAG representation. The display_style field determines which TUI mode renders it."
+            }
+          },
+          "required": [
+            "type",
+            "uri",
+            "position"
           ],
           "additionalProperties": false
         }
