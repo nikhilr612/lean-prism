@@ -18,44 +18,54 @@ namespace LeanDag.Graph
 
 /-! ## EffectFlow Node Kind Constants -/
 
-def EffectKind.effectBind := "effectBind"
-def EffectKind.stateRead := "stateRead"
-def EffectKind.stateWrite := "stateWrite"
-def EffectKind.stateModify := "stateModify"
-def EffectKind.effectReturn := "effectReturn"
-def EffectKind.effectThrow := "effectThrow"
-def EffectKind.effectCatch := "effectCatch"
-def EffectKind.pure := "pure"
+namespace EffectKind
+def effectBind := "effectBind"
+def stateRead := "stateRead"
+def stateWrite := "stateWrite"
+def stateModify := "stateModify"
+def effectReturn := "effectReturn"
+def effectThrow := "effectThrow"
+def effectCatch := "effectCatch"
+def effectPure := "pure"
+end EffectKind
 
 /-! ## EffectFlow Edge Kind Constants -/
 
-def EdgeKind.dataFlow := "data_flow"
-def EdgeKind.controlFlow := "control_flow"
-def EdgeKind.effectFlow := "effect_flow"
-def EdgeKind.errorPropagation := "error_propagation"
-def EdgeKind.earlyReturn := "early_return"
+namespace EdgeKind
+def dataFlow := "data_flow"
+def controlFlow := "control_flow"
+def effectFlow := "effect_flow"
+def errorPropagation := "error_propagation"
+def earlyReturn := "early_return"
+end EdgeKind
 
 /-! ## EffectFlow Metadata Key Constants -/
 
-def MetaKey.forward := "forward"
-def MetaKey.backward := "backward"
-def MetaKey.bindingsRead := "bindings_read"
-def MetaKey.bindingsWritten := "bindings_written"
-def MetaKey.monadStack := "monad_stack"
+namespace MetaKey
+def forward := "forward"
+def backward := "backward"
+def bindingsRead := "bindings_read"
+def bindingsWritten := "bindings_written"
+def monadStack := "monad_stack"
+end MetaKey
 
 /-! ## DataFlow Node Kind Constants -/
 
-def DataFlowKind.binding := "binding"
-def DataFlowKind.lambda := "lambda"
-def DataFlowKind.branch := "branch"
-def DataFlowKind.condition := "condition"
-def DataFlowKind.conditionPart := "conditionPart"
-def DataFlowKind.matchScrutinee := "matchScrutinee"
-def DataFlowKind.result := "result"
+namespace DataFlowKind
+def binding := "binding"
+def lambda := "lambda"
+def branch := "branch"
+def condition := "condition"
+def conditionPart := "conditionPart"
+def matchScrutinee := "matchScrutinee"
+def result := "result"
+end DataFlowKind
 
 /-! ## Proof Node Kind Constants -/
 
-def ProofKind.tactic := "tactic"
+namespace ProofKind
+def tactic := "tactic"
+end ProofKind
 
 /-! ## Metadata Helpers -/
 

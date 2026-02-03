@@ -1,0 +1,165 @@
+import Lean
+import LeanDag.EffectFlow.Extension
+import LeanDag.EffectFlow.Builtin
+
+/-!
+# Effect Flow Expression Traversal
+
+This module provides the main traversal function that analyzes expressions
+for monadic effects using registered rules. The traversal:
+
+1. Finds the highest-priority matching rule for an expression
+2. Applies the rule to get effect analysis results
+3. Recursively processes children
+4. Builds a flat array of analyzed nodes
+-/
+
+open Lean Meta
+
+namespace LeanDag.EffectFlow
+
+/-! ## Traversal State -/
+
+/-- A node produced during traversal. -/
+structure EffectNode where
+  /-- Unique node ID -/
+  id : Nat
+  /-- The expression at this node -/
+  expr : Expr
+  /-- Node kind (e.g., "stateRead", "effectBind") -/
+  kind : String
+  /-- Forward interpretation -/
+  forward : String
+  /-- Backward interpretation -/
+  backward : String
+  /-- Source position as byte offset -/
+  position : Option Nat := none
+  /-- Child node IDs with edge info -/
+  children : Array (Nat × String × Option String) := #[]  -- (childId, edgeKind, edgeLabel)
+  /-- Parent node ID -/
+  parent : Option Nat := none
+  /-- Depth in tree -/
+  depth : Nat := 0
+  /-- Additional metadata -/
+  extraMetadata : List (String × String) := []
+  deriving Inhabited
+
+/-- State maintained during traversal. -/
+structure TraverseState where
+  /-- All nodes collected so far -/
+  nodes : Array EffectNode := #[]
+  /-- Next node ID to assign -/
+  nextId : Nat := 0
+  /-- Current depth in the tree -/
+  depth : Nat := 0
+  /-- Maximum recursion depth -/
+  maxDepth : Nat := 100
+  deriving Inhabited
+
+/-- Monad for traversal with state. -/
+abbrev TraverseM := StateT TraverseState MetaM
+
+/-! ## Main Traversal -/
+
+/-- Analyze an expression for effects using registered rules.
+
+Returns the node ID of the created node (if any).
+-/
+partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat := none)
+    : TraverseM (Option Nat) := do
+  let state ← get
+
+  -- Check depth limit
+  if state.depth >= state.maxDepth then
+    return none
+
+  -- Find matching rule
+  let rule? ← findRuleWithBuiltin e Builtin.builtinRules
+
+  match rule? with
+  | some rule =>
+    match ← rule.analyze e lctx with
+    | some result =>
+      -- Create node
+      let nodeId := state.nextId
+      modify fun s => { s with nextId := s.nextId + 1 }
+
+      -- Process children
+      let mut childInfos : Array (Nat × String × Option String) := #[]
+      modify fun s => { s with depth := s.depth + 1 }
+
+      for (childExpr, edgeKind, edgeLabel) in result.children do
+        let childId? ← analyzeExpr childExpr lctx (some nodeId)
+        if let some childId := childId? then
+          childInfos := childInfos.push (childId, edgeKind, edgeLabel)
+
+      modify fun s => { s with depth := s.depth - 1 }
+
+      -- Add node to state
+      let node : EffectNode := {
+        id := nodeId
+        expr := e
+        kind := result.kind
+        forward := result.forward
+        backward := result.backward
+        children := childInfos
+        parent := parentId
+        depth := state.depth
+        extraMetadata := result.extraMetadata
+      }
+      modify fun s => { s with nodes := s.nodes.push node }
+
+      return some nodeId
+
+    | none =>
+      -- Rule matched but analyze returned none - try default recursion
+      defaultRecurse e lctx parentId
+
+  | none =>
+    -- No rule matched - try default recursion
+    defaultRecurse e lctx parentId
+
+where
+  /-- Default recursion into subexpressions. -/
+  defaultRecurse (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
+    match e with
+    | .app fn arg =>
+      -- Try the function first
+      let fnId? ← analyzeExpr fn lctx parentId
+      let _ ← analyzeExpr arg lctx parentId
+      return fnId?
+    | .lam _ _ body _ =>
+      modify fun s => { s with depth := s.depth + 1 }
+      let result ← analyzeExpr body lctx parentId
+      modify fun s => { s with depth := s.depth - 1 }
+      return result
+    | .letE _ _ value body _ =>
+      let _ ← analyzeExpr value lctx parentId
+      modify fun s => { s with depth := s.depth + 1 }
+      let result ← analyzeExpr body lctx parentId
+      modify fun s => { s with depth := s.depth - 1 }
+      return result
+    | .mdata _ inner =>
+      analyzeExpr inner lctx parentId
+    | _ => return none
+
+/-- Analyze an expression starting from initial state.
+    Returns all effect nodes found during traversal. -/
+def analyze (e : Expr) (lctx : LocalContext) (maxDepth : Nat := 100) : MetaM (Array EffectNode) := do
+  let (_, state) ← analyzeExpr e lctx |>.run { maxDepth }
+  return state.nodes
+
+/-! ## Significant Expression Filter -/
+
+/-- Check if an expression is "significant" for effect flow visualization.
+    We want monadic operations, not internal elaboration details. -/
+def isSignificantEffectExpr (e : Expr) : Bool :=
+  Builtin.isMonadBind e ||
+  Builtin.isStateGet e ||
+  Builtin.isStatePut e ||
+  Builtin.isStateModify e ||
+  Builtin.isThrow e ||
+  Builtin.isCatch e ||
+  Builtin.isPure e
+
+end LeanDag.EffectFlow

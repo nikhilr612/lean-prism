@@ -4,14 +4,14 @@ import Lean.Server.Watchdog
 import Lean.Server.Requests
 import LeanDag.Protocol
 import LeanDag.TcpServer
-import LeanDag.InfoTreeParser
-import LeanDag.DagBuilder
+import LeanDag.SemanticTableau
 import LeanDag.Logging
 import LeanDag.DataFlow.Builder
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
-open LeanDag.InfoTreeParser
+open LeanDag (getDefinitionName)
+open LeanDag.SemanticTableau.InfoTreeParser
 open LeanDag.DataFlow.Builder (computeFunctionalDag isTermModeTree)
 
 namespace LeanDag
@@ -144,7 +144,7 @@ structure GetProofDagResult where
 def computeProofDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option CompleteProofDag) := do
   let some result ← parseInfoTree snap.infoTree | return none
   let definitionName := getDefinitionName snap.infoTree
-  return some (.build result.steps position definitionName)
+  return some (LeanDag.SemanticTableau.CompleteProofDag.build result.steps position definitionName)
 
 /-! ## RPC Handler -/
 
@@ -179,8 +179,8 @@ def rebroadcastProofDag : RequestM (RequestTask Unit) := do
 
   RequestM.withWaitFindSnapAtPos position fun snap => do
     if isTermModeTree snap.infoTree then
-      let functionalDag ← computeFunctionalDag snap position
-      srv.broadcast (.functionalDag (uri := uri) (position := position) (dag := functionalDag))
+      let dag ← computeFunctionalDag snap position
+      srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
     else
       let proofDag ← computeProofDag snap position
       srv.broadcast (.proofDag (uri := uri) (position := position) (dag := proofDag))
@@ -214,10 +214,10 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
   -- Try functional DAG for term-mode, fall back to proof DAG for tactic-mode
   RequestM.withWaitFindSnapAtPos position fun snap => do
     if isTermModeTree snap.infoTree then
-      let functionalDag ← computeFunctionalDag snap position
-      let nodeCount := functionalDag.map (·.nodes.size) |>.getD 0
-      logToFile s!"  broadcasting functionalDag: nodes={nodeCount}"
-      srv.broadcast (.functionalDag (uri := uri) (position := position) (dag := functionalDag))
+      let dag ← computeFunctionalDag snap position
+      let nodeCount := dag.map (·.nodes.size) |>.getD 0
+      logToFile s!"  broadcasting dag (dataflow): nodes={nodeCount}"
+      srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
     else
       let proofDag ← computeProofDag snap position
       logToFile s!"  broadcasting proofDag"

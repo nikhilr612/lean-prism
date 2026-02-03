@@ -6,7 +6,7 @@ import LeanDag.NameUtils
 
 open Lean Elab Server Lean.Elab
 
-namespace LeanDag.InfoTreeParser
+namespace LeanDag.SemanticTableau.InfoTreeParser
 
 /-! ## Tactic Substring Extraction -/
 
@@ -354,4 +354,4 @@ def parseInfoTree (infoTree : InfoTree) : RequestM (Option ParseResult) := do
   }
   infoTree.visitM (postNode := fun ctx info _ results => visitNode pctx ctx info results)
 
-end LeanDag.InfoTreeParser
+end LeanDag.SemanticTableau.InfoTreeParser

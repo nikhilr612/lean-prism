@@ -1,15 +1,16 @@
 import Lean
 import Lean.Meta.Basic
 import LeanDag.Protocol
+import LeanDag.Graph
 import LeanDag.NameUtils
-import LeanDag.DagBuilder
 import LeanDag.Logging
 import LeanDag.DataFlow.Core
 import LeanDag.DataFlow.Builtin
 import LeanDag.DataFlow.Traverse
 
 open Lean Elab Server Meta
-open LeanDag (logToFile)
+open LeanDag (logToFile getDefinitionName)
+open LeanDag.Graph.DataFlowKind
 open LeanDag.DataFlow.Builtin (unwrapMdata isIfThenElse getIfThenElseBranches
   isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition builtinRules)
 
@@ -336,10 +337,49 @@ def computeNewBindings (parentBindings childBindings : List ParsedBinding) : Arr
     if parentBindings.any fun p => p.fvarId == binding.fvarId then none
     else some idx).toArray
 
-/-- Build CompleteFunctionalDag from parsed steps. -/
+/-- Convert NodeKind to graph kind string. -/
+def nodeKindToString : NodeKind → String
+  | .letBinding => binding
+  | .lambda => lambda
+  | .conditionPart => conditionPart
+  | .ifCondition => condition
+  | .thenBranch => branch
+  | .elseBranch => branch
+  | .matchExpr => matchScrutinee
+  | .matchArm => branch
+  | .other => result
+
+/-- Convert bindings to JSON for metadata. -/
+def bindingsToJson (bindings : Array LocalBinding) : Json :=
+  .arr (bindings.map fun b => Json.mkObj [
+    ("name", b.name),
+    ("id", b.id),
+    ("type", b.type.toPlainText),
+    ("binding_kind", match b.bindingKind with
+      | .letBind => "let_bind"
+      | .funParam => "fun_param"
+      | .matchVar => "match_var"
+      | .forVar => "for_var")
+  ])
+
+/-- Intermediate node during DAG construction. -/
+structure IntermediateNode where
+  nodeKind : NodeKind
+  expression : String
+  bindings : List ParsedBinding
+  parentBindings : List ParsedBinding
+  expectedType : Option String
+  position : Lsp.Position
+  depth : Nat
+  parentId : Option Nat
+  isComplete : Bool
+  branchLabel : Option String
+  deriving Inhabited
+
+/-- Build GenericDag from parsed steps. -/
 def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definitionName : Option String)
-    : CompleteFunctionalDag :=
-  if steps.isEmpty then {} else Id.run do
+    : GenericDag :=
+  if steps.isEmpty then { displayStyle := .dataflow, nodes := #[] } else Id.run do
     -- Sort by position (line, then character)
     let sortedSteps := steps.toArray.insertionSort fun a b =>
       a.position.line < b.position.line ||
@@ -354,11 +394,11 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
         seen := seen.insert key
         dedupedSteps := dedupedSteps.push step
 
-    -- Build nodes with proper branching structure
-    let mut nodes : Array FunctionalDagNode := #[]
-    let mut parentStack : List (Nat × List ParsedBinding) := [] -- (nodeId, bindings)
-    let mut lastConditionId : Option Nat := none  -- Track last if-condition for branches
-    let mut lastConditionPartId : Option Nat := none  -- Track last condition part for chaining
+    -- Build intermediate nodes to collect parent/children relationships
+    let mut intermediateNodes : Array IntermediateNode := #[]
+    let mut parentStack : List (Nat × List ParsedBinding) := []
+    let mut lastConditionId : Option Nat := none
+    let mut lastConditionPartId : Option Nat := none
 
     for h : idx in [:dedupedSteps.size] do
       let step := dedupedSteps[idx]
@@ -370,15 +410,13 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
 
       match step.nodeKind with
       | .conditionPart =>
-        -- Condition parts chain together: first uses binding scope, rest use previous part
         match lastConditionPartId with
         | some pid =>
           parentId := some pid
-          if let some pnode := nodes[pid]? then
-            depth := pnode.depth + 1
+          if let some node := intermediateNodes[pid]? then
+            depth := node.depth + 1
           parentBindings := step.bindings
         | none =>
-          -- First condition part uses binding scope
           for (pid, pbindings) in parentStack do
             if pbindings.length <= step.bindings.length then
               parentId := some pid
@@ -386,12 +424,11 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
               break
         lastConditionPartId := some idx
       | .ifCondition =>
-        -- If-condition connects to last condition part (or binding scope if no parts)
         match lastConditionPartId with
         | some pid =>
           parentId := some pid
-          if let some pnode := nodes[pid]? then
-            depth := pnode.depth + 1
+          if let some node := intermediateNodes[pid]? then
+            depth := node.depth + 1
           parentBindings := step.bindings
         | none =>
           for (pid, pbindings) in parentStack do
@@ -400,16 +437,14 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
               parentBindings := pbindings
               break
         lastConditionId := some idx
-        lastConditionPartId := none  -- Reset for next if-then-else
+        lastConditionPartId := none
       | .thenBranch | .elseBranch =>
-        -- Branches connect to their condition node
         parentId := lastConditionId
         if let some pid := lastConditionId then
-          if let some pnode := nodes[pid]? then
-            depth := pnode.depth + 1
-        parentBindings := step.bindings  -- Same bindings as condition
+          if let some node := intermediateNodes[pid]? then
+            depth := node.depth + 1
+        parentBindings := step.bindings
       | .matchExpr =>
-        -- Match expressions use binding scope and become condition for arms
         for (pid, pbindings) in parentStack do
           if pbindings.length <= step.bindings.length then
             parentId := some pid
@@ -417,69 +452,96 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
             break
         lastConditionId := some idx
       | _ =>
-        -- Regular nodes use binding scope
         for (pid, pbindings) in parentStack do
           if pbindings.length <= step.bindings.length then
             parentId := some pid
             parentBindings := pbindings
             break
 
-      let newBindingIndices := computeNewBindings parentBindings step.bindings
-
-      let node : FunctionalDagNode := {
-        id := idx
-        expression := .plain step.expression
-        bindingsBefore := (parentBindings.map (·.binding)).toArray
-        bindingsAfter := (step.bindings.map (·.binding)).toArray
-        newBindingIndices := newBindingIndices
-        expectedType := step.expectedType.map AnnotatedTextTree.plain
+      intermediateNodes := intermediateNodes.push {
+        nodeKind := step.nodeKind
+        expression := step.expression
+        bindings := step.bindings
+        parentBindings := parentBindings
+        expectedType := step.expectedType
         position := step.position
-        children := #[] -- Will be filled in second pass
-        parent := parentId
         depth := depth
+        parentId := parentId
         isComplete := step.isComplete
+        branchLabel := step.branchLabel
       }
-      nodes := nodes.push node
 
-      -- Only push nodes that introduce new scope to parent stack
-      -- Condition parts, if-conditions, branches, and match arms don't introduce new binding scope
       if step.nodeKind != .conditionPart && step.nodeKind != .ifCondition &&
          step.nodeKind != .thenBranch && step.nodeKind != .elseBranch && step.nodeKind != .matchArm then
         parentStack := (idx, step.bindings) :: parentStack
 
-    -- Second pass: fill in children
-    let mut nodesWithChildren := nodes
-    for node in nodes do
-      if let some pid := node.parent then
-        if let some parent := nodesWithChildren[pid]? then
-          nodesWithChildren := nodesWithChildren.set! pid
-            { parent with children := parent.children.push node.id }
+    -- Second pass: collect children for each node
+    let mut childrenMap : Std.HashMap Nat (Array Nat) := {}
+    for h : idx in [:intermediateNodes.size] do
+      if let some node := intermediateNodes[idx]? then
+        if let some pid := node.parentId then
+          let children := childrenMap.get? pid |>.getD #[]
+          childrenMap := childrenMap.insert pid (children.push idx)
+
+    -- Build GraphNodes
+    let mut nodes : Array GraphNode := #[]
+    for h : idx in [:intermediateNodes.size] do
+      let node := intermediateNodes[idx]!
+      let children := childrenMap.get? idx |>.getD #[]
+      let newBindingIndices := computeNewBindings node.parentBindings node.bindings
+
+      -- Build metadata with bindings info
+      let metadata := Json.mkObj [
+        ("bindings_before", bindingsToJson (node.parentBindings.map (·.binding)).toArray),
+        ("bindings_after", bindingsToJson (node.bindings.map (·.binding)).toArray),
+        ("new_binding_indices", Json.arr (newBindingIndices.map fun i => toJson i)),
+        ("expected_type", node.expectedType.getD ""),
+        ("is_complete", node.isComplete),
+        ("branch_label", node.branchLabel.getD "")
+      ]
+
+      -- Build edges from children
+      let edges := children.map fun childId =>
+        let childLabel := intermediateNodes[childId]?.bind (·.branchLabel)
+        { target := childId, label := childLabel, kind := none, attributes := none : GraphEdge }
+
+      let graphNode : GraphNode := {
+        id := idx
+        content := .plain node.expression
+        kind := nodeKindToString node.nodeKind
+        position := node.position
+        edges := edges
+        parent := node.parentId
+        depth := node.depth
+        metadata := some metadata
+      }
+      nodes := nodes.push graphNode
 
     -- Find root and current node
-    let rootNodeId := if nodesWithChildren.isEmpty then none else some 0
-    let nodesIndexed : List (FunctionalDagNode × Nat) := nodesWithChildren.toList.zipIdx
-    let currentNodeId := nodesIndexed.findSome? fun (node, idx) =>
-      if node.position.line <= position.line then some idx else none
+    let rootNodeId := if nodes.isEmpty then none else some 0
+    let nodesIndexed : List (GraphNode × Nat) := nodes.toList.zipIdx
+    let currentNodeId := nodesIndexed.findSome? fun (gn, idx) =>
+      if gn.position.line <= position.line then some idx else none
 
-    -- Get initial bindings: function parameters from the first node's bindingsAfter
-    -- These are the bindings that exist at the start of the function body
-    let initialBindings := match nodesWithChildren[0]? with
+    -- Get initial bindings: function parameters from the first node
+    let initialContext := match intermediateNodes[0]? with
       | some firstNode =>
-        -- Get function parameters (not let bindings) from the first node's context
-        firstNode.bindingsAfter.filter fun b => b.bindingKind == .funParam
+        (firstNode.bindings.map (·.binding)).toArray.filter fun b => b.bindingKind == .funParam
       | none => #[]
 
     -- Get definition type from first step's expected type
     let definitionType := dedupedSteps[0]?.bind (·.expectedType) |>.map AnnotatedTextTree.plain
 
     return {
-      nodes := nodesWithChildren
+      displayStyle := .dataflow
+      nodes := nodes
       rootNodeId := rootNodeId
       currentNodeId := currentNodeId
-      initialBindings := initialBindings
+      initialContext := initialContext
       definitionName := definitionName
       definitionType := definitionType
       orphans := #[]
+      metadata := none
     }
 
 /-! ## Main Entry Point -/
@@ -512,8 +574,8 @@ def isTermModeTree (infoTree : InfoTree) : Bool :=
     acc || info matches .ofTermInfo _
   hasTermInfo && !hasByProofTactic
 
-/-- Parse term-mode InfoTree and build functional DAG. -/
-def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position) : RequestM (Option CompleteFunctionalDag) := do
+/-- Parse term-mode InfoTree and build GenericDag with dataflow display style. -/
+def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
   let text := doc.meta.text
 

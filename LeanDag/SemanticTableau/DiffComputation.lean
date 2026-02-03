@@ -2,7 +2,7 @@ import LeanDag.Protocol
 import Std.Data.HashMap
 import Std.Data.HashSet
 
-namespace LeanDag
+namespace LeanDag.SemanticTableau
 
 /-! ## Diff Computation -/
 
@@ -70,4 +70,4 @@ def TacticProofState.diffAfter (before after : TacticProofState) : TacticProofSt
   { hypotheses := diffHypotheses after.hypotheses before.hypotheses .after
     goals := diffGoals after.goals before.goals .after }
 
-end LeanDag
+end LeanDag.SemanticTableau

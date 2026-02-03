@@ -29,11 +29,16 @@ structure ClientConnection where
 
 /-! ## Cached State -/
 
+/-- Cached DAG with its document context. -/
+structure CachedDag where
+  uri : String
+  position : LineCharacterPosition
+  dag : Option GenericDag
+
 /-- Cached state for newly connecting clients. Stores typed data instead of full Messages. -/
 structure CachedState where
   cursor : Option EditorCursorPosition := none
-  proofDag : Option (String × LineCharacterPosition × Option CompleteProofDag) := none
-  functionalDag : Option (String × LineCharacterPosition × Option CompleteFunctionalDag) := none
+  dag : Option CachedDag := none
 
 /-! ## TCP Server -/
 
@@ -91,10 +96,8 @@ def broadcast (srv : TcpServer) (msg : ServerToClientMessage) : IO Unit := do
     match msg with
     | .cursor (uri := uri) (position := pos) (method := method) =>
         { state with cursor := some ⟨uri, pos, method⟩ }
-    | .proofDag (uri := uri) (position := pos) (dag := dag) =>
-        { state with proofDag := some (uri, pos, dag), functionalDag := none }
-    | .functionalDag (uri := uri) (position := pos) (dag := dag) =>
-        { state with functionalDag := some (uri, pos, dag), proofDag := none }
+    | .dag (uri := uri) (position := pos) (dag := dag) =>
+        { state with dag := some { uri, position := pos, dag } }
     | _ => state
   let clients ← srv.clients.get
   IO.eprintln s!"[TcpServer] Broadcasting to {clients.size} clients"
@@ -153,12 +156,9 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
     if let some info := state.cursor then
       IO.eprintln s!"[TcpServer] Sending cached cursor to client {client.id}"
       let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
-    if let some (uri, pos, dag) := state.proofDag then
-      IO.eprintln s!"[TcpServer] Sending cached proof DAG to client {client.id}"
-      let _ ← sendToClient client (.proofDag (uri := uri) (position := pos) (dag := dag))
-    if let some (uri, pos, dag) := state.functionalDag then
-      IO.eprintln s!"[TcpServer] Sending cached functional DAG to client {client.id}"
-      let _ ← sendToClient client (.functionalDag (uri := uri) (position := pos) (dag := dag))
+    if let some cached := state.dag then
+      IO.eprintln s!"[TcpServer] Sending cached DAG to client {client.id}"
+      let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
 
   -- Read loop for commands from client
   for _ in Lean.Loop.mk do
