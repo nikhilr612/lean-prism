@@ -28,10 +28,16 @@ structure EffectNode where
   expr : Expr
   /-- Node kind (e.g., "stateRead", "effectBind") -/
   kind : String
-  /-- Forward interpretation -/
-  forward : String
-  /-- Backward interpretation -/
-  backward : String
+  /-- Forward output - pretty-printed string of what the operation returns -/
+  forwardOutput : String := ""
+  /-- Given back - pretty-printed string of what's returned when effect ends -/
+  givenBack : String := ""
+  /-- State effect type as string -/
+  stateEffect : String := "none"
+  /-- Symbolic forward description (when no concrete expr) -/
+  forwardDesc : String := ""
+  /-- Symbolic backward description (when no concrete expr) -/
+  backwardDesc : String := ""
   /-- Source position as byte offset -/
   position : Option Nat := none
   /-- Child node IDs with edge info -/
@@ -95,13 +101,24 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
 
       modify fun s => { s with depth := s.depth - 1 }
 
+      -- Pretty-print forward/backward expressions in MetaM context
+      let forwardOutputStr ← match result.forwardOutput with
+        | some fwdExpr => do pure (toString (← Meta.ppExpr fwdExpr))
+        | none => pure ""
+      let givenBackStr ← match result.givenBack with
+        | some bwdExpr => do pure (toString (← Meta.ppExpr bwdExpr))
+        | none => pure ""
+
       -- Add node to state
       let node : EffectNode := {
         id := nodeId
         expr := e
         kind := result.kind
-        forward := result.forward
-        backward := result.backward
+        forwardOutput := forwardOutputStr
+        givenBack := givenBackStr
+        stateEffect := result.stateEffect.toString
+        forwardDesc := result.forwardDesc
+        backwardDesc := result.backwardDesc
         children := childInfos
         parent := parentId
         depth := state.depth
