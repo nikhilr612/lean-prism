@@ -117,7 +117,7 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
             pure (toString (← Meta.ppExpr bwdExpr))
         | none => pure ""
 
-      -- Add node to state
+      -- Add node to state (position will be assigned in Builder from InfoTree)
       let node : EffectNode := {
         id := nodeId
         expr := e
@@ -129,6 +129,7 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
         stateEffect := result.stateEffect.toString
         forwardDesc := result.forwardDesc
         backwardDesc := result.backwardDesc
+        position := none
         children := childInfos
         parent := parentId
         depth := state.depth
@@ -147,14 +148,46 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
     defaultRecurse e lctx parentId
 
 where
+  /-- Try to unfold a constant and analyze its definition body (shallow, depth=1). -/
+  tryUnfoldAndAnalyze (e : Expr) (lctx : LocalContext) (parentId : Option Nat)
+      : TraverseM (Option Nat) := do
+    let state ← get
+    -- Only unfold at depth 0 (top level of a function call) to keep it shallow
+    if state.depth > 1 then return none
+    -- Get the head constant and arguments
+    let headFn := e.getAppFn
+    let args := e.getAppArgs
+    -- Check if head is a constant
+    let some (name, us) := headFn.constName?.map (·, headFn.constLevels!) | return none
+    -- Skip internal names
+    if name.isAnonymous || name.isNum || name.hasMacroScopes then return none
+    -- Look up the definition
+    let some constInfo := (← getEnv).find? name | return none
+    match constInfo with
+    | .defnInfo val =>
+      -- Unfold the definition: apply universe levels and arguments
+      let body := val.value.instantiateLevelParams val.levelParams us
+      let body := body.beta args
+      analyzeExpr body lctx parentId
+    | _ => return none
+
   /-- Default recursion into subexpressions. -/
   defaultRecurse (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
     match e with
-    | .app fn arg =>
-      -- Try the function first
+    | .app _ _ =>
+      -- Try to unfold if it's a function application
+      let result? ← tryUnfoldAndAnalyze e lctx parentId
+      if result?.isSome then return result?
+      -- Fall back to analyzing function and args separately
+      let fn := e.getAppFn
+      let args := e.getAppArgs
       let fnId? ← analyzeExpr fn lctx parentId
-      let _ ← analyzeExpr arg lctx parentId
+      for arg in args do
+        let _ ← analyzeExpr arg lctx parentId
       return fnId?
+    | .const .. =>
+      -- A constant - try to unfold
+      tryUnfoldAndAnalyze e lctx parentId
     | .lam name ty body bi =>
       -- Extend local context with the lambda-bound variable
       let fvarId ← mkFreshFVarId
@@ -181,7 +214,8 @@ where
     | _ => return none
 
 /-- Analyze an expression starting from initial state.
-    Returns all effect nodes found during traversal. -/
+    Returns all effect nodes found during traversal.
+    Positions are left as `none` and should be assigned by the caller from InfoTree. -/
 def analyze (e : Expr) (lctx : LocalContext) (maxDepth : Nat := 100) : MetaM (Array EffectNode) := do
   let (_, state) ← analyzeExpr e lctx |>.run { maxDepth }
   return state.nodes

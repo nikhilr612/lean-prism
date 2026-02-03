@@ -204,12 +204,30 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
   let some (ctx, termInfo, _, _) := sorted[0]?
     | return none
 
-  -- Analyze the full expression
+  -- Collect ALL significant effect expressions from InfoTree with their positions
+  -- We'll use these to assign positions to EffectNodes after traversal
+  let allEffectInfos := snap.infoTree.foldInfo (init := #[]) fun _ info acc =>
+    match info with
+    | .ofTermInfo ti =>
+      if isSignificantEffectExpr ti.expr then
+        match info.pos? with
+        | some pos => acc.push (ti.expr, pos.byteIdx)
+        | none => acc
+      else acc
+    | _ => acc
+
+  -- Analyze the full expression (positions are left as none)
   let lctx := termInfo.lctx.sanitizeNames.run' {options := {}}
   let nodes ← ctx.runMetaM lctx do
     analyze termInfo.expr lctx
 
-  if nodes.isEmpty then
+  -- Assign positions to nodes by matching expressions from InfoTree
+  let nodesWithPositions := nodes.map fun node =>
+    let pos := allEffectInfos.findSome? fun (expr, byteOffset) =>
+      if Expr.equal node.expr expr then some byteOffset else none
+    { node with position := pos }
+
+  if nodesWithPositions.isEmpty then
     return none
 
   -- Get definition name from InfoTree
@@ -227,7 +245,7 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
     let tyStr := (← ppExprWithInfos ppCtx ty).fmt.pretty
     return some (AnnotatedTextTree.plain tyStr)
 
-  let dag ← buildEffectDag nodes ppCtx text definitionName definitionType initialContext position
+  let dag ← buildEffectDag nodesWithPositions ppCtx text definitionName definitionType initialContext position
 
   return some dag
 
