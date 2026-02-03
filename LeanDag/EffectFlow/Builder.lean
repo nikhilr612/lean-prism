@@ -204,30 +204,25 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
   let some (ctx, termInfo, _, _) := sorted[0]?
     | return none
 
-  -- Collect ALL significant effect expressions from InfoTree with their positions
-  -- We'll use these to assign positions to EffectNodes after traversal
-  let allEffectInfos := snap.infoTree.foldInfo (init := #[]) fun _ info acc =>
+  -- Collect ALL expressions from InfoTree with their positions
+  let allPositionsUnsorted := snap.infoTree.foldInfo (init := #[]) fun _ info arr =>
     match info with
     | .ofTermInfo ti =>
-      if isSignificantEffectExpr ti.expr then
-        match info.pos? with
-        | some pos => acc.push (ti.expr, pos.byteIdx)
-        | none => acc
-      else acc
-    | _ => acc
+      match info.pos? with
+      | some pos => arr.push (ti.expr, pos.byteIdx)
+      | none => arr
+    | _ => arr
 
-  -- Analyze the full expression (positions are left as none)
+  -- Sort by position (source order) so that position claiming works correctly
+  -- When the same expression appears multiple times, earlier occurrences get claimed first
+  let allPositions := allPositionsUnsorted.insertionSort fun (_, p1) (_, p2) => p1 < p2
+
+  -- Analyze the full expression, passing positions for lookup during traversal
   let lctx := termInfo.lctx.sanitizeNames.run' {options := {}}
   let nodes ← ctx.runMetaM lctx do
-    analyze termInfo.expr lctx
+    analyze termInfo.expr lctx allPositions
 
-  -- Assign positions to nodes by matching expressions from InfoTree
-  let nodesWithPositions := nodes.map fun node =>
-    let pos := allEffectInfos.findSome? fun (expr, byteOffset) =>
-      if Expr.equal node.expr expr then some byteOffset else none
-    { node with position := pos }
-
-  if nodesWithPositions.isEmpty then
+  if nodes.isEmpty then
     return none
 
   -- Get definition name from InfoTree
@@ -245,7 +240,7 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
     let tyStr := (← ppExprWithInfos ppCtx ty).fmt.pretty
     return some (AnnotatedTextTree.plain tyStr)
 
-  let dag ← buildEffectDag nodesWithPositions ppCtx text definitionName definitionType initialContext position
+  let dag ← buildEffectDag nodes ppCtx text definitionName definitionType initialContext position
 
   return some dag
 

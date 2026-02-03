@@ -1,4 +1,5 @@
 import Lean
+import Std.Data.HashMap
 import LeanDag.EffectFlow.RuleRegistry
 import LeanDag.EffectFlow.MonadPatterns
 
@@ -64,6 +65,10 @@ structure TraverseState where
   depth : Nat := 0
   /-- Maximum recursion depth -/
   maxDepth : Nat := 100
+  /-- All (expr, position) pairs sorted by position, for sequential claiming -/
+  allPositions : Array (Expr × Nat) := #[]
+  /-- Set of positions that have already been assigned to nodes -/
+  claimedPositions : Std.HashSet Nat := {}
   deriving Inhabited
 
 /-- Monad for traversal with state. -/
@@ -117,11 +122,25 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
             pure (toString (← Meta.ppExpr bwdExpr))
         | none => pure ""
 
-      -- Add node to state (position will be assigned in Builder from InfoTree)
+      -- Look up position for displayExpr (the expression we show to user)
+      -- Find the first unclaimed position that matches the expression
+      let state' ← get
+      let displayExpr := result.displayExpr.getD e
+      -- Find matching position that hasn't been claimed yet
+      -- Try displayExpr first, then fall back to full expression e
+      let position := state'.allPositions.findSome? (fun (expr, byteOffset) =>
+        if !state'.claimedPositions.contains byteOffset &&
+           (Expr.equal displayExpr expr || Expr.equal e expr) then
+          some byteOffset
+        else none)
+      -- Claim this position so other nodes don't reuse it
+      if let some pos := position then
+        modify fun s => { s with claimedPositions := s.claimedPositions.insert pos }
+
       let node : EffectNode := {
         id := nodeId
         expr := e
-        displayExpr := result.displayExpr.getD e
+        displayExpr := displayExpr
         lctx := lctx
         kind := result.kind
         forwardOutput := forwardOutputStr
@@ -129,7 +148,7 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
         stateEffect := result.stateEffect.toString
         forwardDesc := result.forwardDesc
         backwardDesc := result.backwardDesc
-        position := none
+        position := position
         children := childInfos
         parent := parentId
         depth := state.depth
@@ -215,9 +234,11 @@ where
 
 /-- Analyze an expression starting from initial state.
     Returns all effect nodes found during traversal.
-    Positions are left as `none` and should be assigned by the caller from InfoTree. -/
-def analyze (e : Expr) (lctx : LocalContext) (maxDepth : Nat := 100) : MetaM (Array EffectNode) := do
-  let (_, state) ← analyzeExpr e lctx |>.run { maxDepth }
+    allPositions should be sorted by byte offset (source order) for correct position claiming. -/
+def analyze (e : Expr) (lctx : LocalContext)
+    (allPositions : Array (Expr × Nat) := #[])
+    (maxDepth : Nat := 100) : MetaM (Array EffectNode) := do
+  let (_, state) ← analyzeExpr e lctx |>.run { maxDepth, allPositions }
   return state.nodes
 
 /-! ## Significant Expression Filter -/
