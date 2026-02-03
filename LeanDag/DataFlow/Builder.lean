@@ -379,7 +379,7 @@ structure IntermediateNode where
 /-- Build GenericDag from parsed steps. -/
 def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definitionName : Option String)
     : GenericDag :=
-  if steps.isEmpty then { displayStyle := .dataflow, nodes := #[] } else Id.run do
+  if steps.isEmpty then { displayStyle := .dataflow, nodes := #[], metadata := Json.mkObj [] } else Id.run do
     -- Sort by position (line, then character)
     let sortedSteps := steps.toArray.insertionSort fun a b =>
       a.position.line < b.position.line ||
@@ -503,7 +503,7 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
       -- Build edges from children
       let edges := children.map fun childId =>
         let childLabel := intermediateNodes[childId]?.bind (·.branchLabel)
-        { target := childId, label := childLabel, kind := none, attributes := none : GraphEdge }
+        { target := childId, label := childLabel, kind := none, attributes := Json.mkObj [] : GraphEdge }
 
       let graphNode : GraphNode := {
         id := idx
@@ -513,7 +513,7 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
         edges := edges
         parent := node.parentId
         depth := node.depth
-        metadata := some metadata
+        metadata := metadata
       }
       nodes := nodes.push graphNode
 
@@ -541,7 +541,7 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
       definitionName := definitionName
       definitionType := definitionType
       orphans := #[]
-      metadata := none
+      metadata := Json.mkObj []
     }
 
 /-! ## Main Entry Point -/

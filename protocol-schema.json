@@ -415,6 +415,7 @@
         "attributes": {
           "type": "object",
           "additionalProperties": true,
+          "default": {},
           "description": "Display-style-specific attributes as key-value pairs."
         }
       },
@@ -465,6 +466,7 @@
         "metadata": {
           "type": "object",
           "additionalProperties": true,
+          "default": {},
           "description": "Display-style-specific data. For proof: proof_state_before, proof_state_after, hypothesis_dependencies. For dataflow: bindings_before, bindings_after, expected_type. For effectflow: forward, backward, monad_stack."
         }
       },
@@ -526,6 +528,7 @@
         "metadata": {
           "type": "object",
           "additionalProperties": true,
+          "default": {},
           "description": "DAG-level metadata. For effectflow: monad_stack, state_type, error_type."
         }
       },

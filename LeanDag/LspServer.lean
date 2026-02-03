@@ -153,7 +153,7 @@ def getProofDag (params : GetProofDagParams) : RequestM (RequestTask GetProofDag
   RequestM.withWaitFindSnapAtPos params.position fun snap => do
     match ← computeProofDag snap params.position with
     | some dag => return { dag }
-    | none => return { dag := { displayStyle := .proof, nodes := #[] } }
+    | none => return { dag := { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } }
 
 /-! ## Standalone Binary Support -/
 

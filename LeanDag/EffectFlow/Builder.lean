@@ -38,7 +38,7 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
     { target := childId
       label := edgeLabel
       kind := some edgeKind
-      attributes := none : GraphEdge }
+      attributes := Json.mkObj [] : GraphEdge }
 
   -- Convert position
   let position := node.position.map fun byteOffset =>
@@ -52,7 +52,7 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
     edges := edges
     parent := node.parent
     depth := node.depth
-    metadata := some metadata
+    metadata := metadata
   }
 
 /-! ## DAG Building -/
@@ -80,7 +80,7 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
     rootNodeId := rootNodeId
     currentNodeId := currentNodeId
     orphans := #[]
-    metadata := none
+    metadata := Json.mkObj []
   }
 
 /-! ## Main Entry Point -/

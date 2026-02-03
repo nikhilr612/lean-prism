@@ -15,27 +15,10 @@ open LeanDag (getDefinitionName)
 
 /-! ## DAG Building -/
 
-/-- Convert TacticProofState to JSON for metadata. -/
-def proofStateToJson (state : TacticProofState) : Json :=
-  Json.mkObj [
-    ("goals", Json.arr (state.goals.map fun g => Json.mkObj [
-      ("id", g.id),
-      ("type", g.type.toPlainText),
-      ("username", g.username.getD "")
-    ])),
-    ("hypotheses", Json.arr (state.hypotheses.map fun h => Json.mkObj [
-      ("name", h.name),
-      ("id", h.id),
-      ("type", h.type.toPlainText),
-      ("is_proof_term", h.isProofTerm),
-      ("is_typeclass_instance", h.isTypeclassInstance)
-    ]))
-  ]
-
 /-- Build a unified GenericDag from parsed proof steps. -/
 def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     (definitionName : Option String := none) : GenericDag :=
-  if steps.isEmpty then { displayStyle := .proof, nodes := #[] } else
+  if steps.isEmpty then { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } else
   let stepsArray := steps.toArray
   -- Build goal ID to step index map: which step produces which goals
   let goalToProducer : Std.HashMap String Nat := Id.run do
@@ -100,11 +83,11 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     -- Build edges from children
     let childIds := (childrenOf[idx]?.getD []).toArray
     let edges := childIds.map fun childId =>
-      { target := childId, label := none, kind := none, attributes := none : GraphEdge }
+      { target := childId, label := none, kind := none, attributes := Json.mkObj [] : GraphEdge }
     -- Build metadata with proof state info
     let metadata := Json.mkObj [
-      ("proof_state_before", proofStateToJson proofStateBefore),
-      ("proof_state_after", proofStateToJson proofStateAfter),
+      ("proof_state_before", toJson proofStateBefore),
+      ("proof_state_after", toJson proofStateAfter),
       ("new_hypothesis_indices", Json.arr (newHypothesisIndices.map fun i => toJson i)),
       ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
       ("referenced_theorems", Json.arr ((step.theorems.map (·.name)).toArray.map fun s => Json.str s))
@@ -116,7 +99,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       edges := edges
       parent := parentOf[idx]?.join
       depth := depths[idx]?.getD 0
-      metadata := some metadata : GraphNode }
+      metadata := metadata : GraphNode }
   -- Find all nodes with no parent (potential roots/orphans)
   let rootCandidates := nodes.toList.filterMap fun n =>
     if n.parent.isNone then some n.id else none
@@ -146,6 +129,6 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     initialContext := initialContext
     definitionName := definitionName
     definitionType := none
-    metadata := none }
+    metadata := Json.mkObj [] }
 
 end LeanDag.SemanticTableau
