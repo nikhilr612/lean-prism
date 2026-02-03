@@ -26,6 +26,8 @@ structure EffectNode where
   id : Nat
   /-- The expression at this node -/
   expr : Expr
+  /-- Local context for pretty-printing this expression -/
+  lctx : LocalContext
   /-- Node kind (e.g., "stateRead", "effectBind") -/
   kind : String
   /-- Forward output - pretty-printed string of what the operation returns -/
@@ -101,18 +103,23 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
 
       modify fun s => { s with depth := s.depth - 1 }
 
-      -- Pretty-print forward/backward expressions in MetaM context
+      -- Pretty-print forward/backward expressions with proper local context
       let forwardOutputStr ← match result.forwardOutput with
-        | some fwdExpr => do pure (toString (← Meta.ppExpr fwdExpr))
+        | some fwdExpr => do
+          withLCtx lctx (← getLocalInstances) do
+            pure (toString (← Meta.ppExpr fwdExpr))
         | none => pure ""
       let givenBackStr ← match result.givenBack with
-        | some bwdExpr => do pure (toString (← Meta.ppExpr bwdExpr))
+        | some bwdExpr => do
+          withLCtx lctx (← getLocalInstances) do
+            pure (toString (← Meta.ppExpr bwdExpr))
         | none => pure ""
 
       -- Add node to state
       let node : EffectNode := {
         id := nodeId
         expr := e
+        lctx := lctx
         kind := result.kind
         forwardOutput := forwardOutputStr
         givenBack := givenBackStr
@@ -145,15 +152,25 @@ where
       let fnId? ← analyzeExpr fn lctx parentId
       let _ ← analyzeExpr arg lctx parentId
       return fnId?
-    | .lam _ _ body _ =>
+    | .lam name ty body bi =>
+      -- Extend local context with the lambda-bound variable
+      let fvarId ← mkFreshFVarId
+      let lctx' := lctx.mkLocalDecl fvarId name ty bi
       modify fun s => { s with depth := s.depth + 1 }
-      let result ← analyzeExpr body lctx parentId
+      -- Instantiate the body with the new free variable
+      let body' := body.instantiate1 (.fvar fvarId)
+      let result ← analyzeExpr body' lctx' parentId
       modify fun s => { s with depth := s.depth - 1 }
       return result
-    | .letE _ _ value body _ =>
+    | .letE name ty value body _ =>
       let _ ← analyzeExpr value lctx parentId
+      -- Extend local context with the let-bound variable
+      let fvarId ← mkFreshFVarId
+      let lctx' := lctx.mkLetDecl fvarId name ty value
       modify fun s => { s with depth := s.depth + 1 }
-      let result ← analyzeExpr body lctx parentId
+      -- Instantiate the body with the new free variable
+      let body' := body.instantiate1 (.fvar fvarId)
+      let result ← analyzeExpr body' lctx' parentId
       modify fun s => { s with depth := s.depth - 1 }
       return result
     | .mdata _ inner =>

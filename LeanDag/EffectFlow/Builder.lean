@@ -60,8 +60,9 @@ def extractInitialContext (ppCtx : PPContext) (lctx : LocalContext) (fileUri : S
 /-- Convert an EffectNode to a protocol GraphNode. -/
 def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMap)
     : IO GraphNode := do
-  -- Pretty-print the main expression
-  let exprStr := (← ppExprWithInfos ppCtx node.expr).fmt.pretty
+  -- Pretty-print the main expression using the node's local context
+  let nodePpCtx := { ppCtx with lctx := node.lctx }
+  let exprStr := (← ppExprWithInfos nodePpCtx node.expr).fmt.pretty
 
   -- Build metadata with Aeneas-style forward/backward interpretations
   -- Priority: use pretty-printed expression if available, else symbolic description
