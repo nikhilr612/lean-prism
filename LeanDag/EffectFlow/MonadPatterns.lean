@@ -15,8 +15,9 @@ This module provides built-in effect rules for common monadic patterns:
 open Lean Meta
 open LeanDag.Graph.EffectKind
 open LeanDag.Graph.EdgeKind
+open LeanDag.EffectFlow
 
-namespace LeanDag.EffectFlow.MonadPatterns
+namespace LeanDag.EffectFlow
 
 /-! ## Helper Functions -/
 
@@ -355,4 +356,4 @@ initialize do
   for rule in #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, ifThenElseRule, throwRule, catchRule, pureRule] do
     registerRule rule
 
-end LeanDag.EffectFlow.MonadPatterns
+end LeanDag.EffectFlow

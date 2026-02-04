@@ -9,14 +9,16 @@ namespace Tests.Unit.EffectFlowPosition
 open Lean Elab Command Meta
 open Tests.Harness Tests.Unit.FunctionalDagTestHarness
 open LeanDag.EffectFlow
-open LeanDag.EffectFlow.MonadPatterns
 
-/-- Check if an InfoTree contains effectful monadic code. -/
-def isEffectfulTree (infoTree : InfoTree) : Bool :=
-  infoTree.foldInfo (init := false) fun _ info acc =>
+/-- Check if an InfoTree contains effectful monadic code (IO version for tests). -/
+def isEffectfulTreeIO (infoTree : InfoTree) : IO Bool := do
+  let exprs := infoTree.foldInfo (init := #[]) fun _ info acc =>
     match info with
-    | .ofTermInfo termInfo => acc || isSignificantEffectExpr termInfo.expr
+    | .ofTermInfo termInfo => acc.push termInfo.expr
     | _ => acc
+  for e in exprs do
+    if ← hasMatchingRule e then return true
+  return false
 
 /-- Collect all expressions with positions from an InfoTree. -/
 def collectPositions (tree : InfoTree) : Array (Expr × Nat) :=
@@ -29,29 +31,31 @@ def collectPositions (tree : InfoTree) : Array (Expr × Nat) :=
     | _ => arr
   unsorted.insertionSort fun (_, p1) (_, p2) => p1 < p2
 
-/-- Find the outermost effectful expression with position in an InfoTree. -/
-def findOutermostEffectfulExpr (tree : InfoTree) (text : FileMap)
-    : Option (ContextInfo × TermInfo × Array (Expr × Nat)) :=
-  let candidates := tree.foldInfo (init := #[]) fun ctx info acc =>
+/-- Find the outermost effectful expression with position in an InfoTree (IO version). -/
+def findOutermostEffectfulExprIO (tree : InfoTree) (text : FileMap)
+    : IO (Option (ContextInfo × TermInfo × Array (Expr × Nat))) := do
+  let allTerms := tree.foldInfo (init := #[]) fun ctx info acc =>
     match info with
-    | .ofTermInfo termInfo =>
-      if isSignificantEffectExpr termInfo.expr then
-        match info.pos?, info.tailPos? with
-        | some startPos, some _ =>
-          let startLsp := text.utf8PosToLspPos startPos
-          acc.push (ctx, termInfo, startLsp)
-        | some startPos, none =>
-          let startLsp := text.utf8PosToLspPos startPos
-          acc.push (ctx, termInfo, startLsp)
-        | _, _ => acc
-      else acc
+    | .ofTermInfo termInfo => acc.push (ctx, termInfo, info.pos?, info.tailPos?)
     | _ => acc
+
+  let mut candidates : Array (ContextInfo × TermInfo × Lsp.Position) := #[]
+  for (ctx, termInfo, startPos?, _) in allTerms do
+    if ← hasMatchingRule termInfo.expr then
+      match startPos? with
+      | some startPos =>
+        let startLsp := text.utf8PosToLspPos startPos
+        candidates := candidates.push (ctx, termInfo, startLsp)
+      | none => pure ()
 
   let sorted := candidates.insertionSort fun (_, _, s1) (_, _, s2) =>
     s1.line < s2.line || (s1.line == s2.line && s1.character < s2.character)
 
   match sorted[0]? with
   | some (ctx, termInfo, _) =>
+    let positions := collectPositions tree
+    return some (ctx, termInfo, positions)
+  | none => return none
     let positions := collectPositions tree
     some (ctx, termInfo, positions)
   | none => none
@@ -63,8 +67,8 @@ def analyzeEffectFlowFromResult (result : ElaborationResult)
   let text := result.fileMap
 
   for tree in result.infoTrees.toList do
-    if isEffectfulTree tree then
-      match findOutermostEffectfulExpr tree text with
+    if ← isEffectfulTreeIO tree then
+      match ← findOutermostEffectfulExprIO tree text with
       | some (ctx, termInfo, allPositions) =>
         let lctx := termInfo.lctx.sanitizeNames.run' {options := {}}
         let nodes ← ctx.runMetaM lctx do

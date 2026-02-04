@@ -7,26 +7,17 @@ import LeanDag.Logging
 /-!
 # Effect Flow Expression Traversal
 
-This module analyzes expressions for monadic effects using registered rules.
-
-## Traversal Strategy
-1. Find the highest-priority matching rule for an expression
-2. Apply the rule to get effect analysis results
-3. Recursively process children
-4. Build a flat array of analyzed nodes
-
-## Position Assignment
-After traversal, positions are assigned via BFS from root to ensure outer binds
-claim positions before inner ones. This fixes mismatches from post-order node creation.
+Analyzes expressions for monadic effects using registered rules.
+Produces `EffectNode`s with forward/backward interpretations.
 -/
 
 open Lean Meta
+open LeanDag.EffectFlow
 
 namespace LeanDag.EffectFlow
 
 /-! ## Types -/
 
-/-- A node produced during traversal. -/
 structure EffectNode where
   id : Nat
   expr : Expr
@@ -46,7 +37,6 @@ structure EffectNode where
   extraMetadata : List (String × String) := []
   deriving Inhabited
 
-/-- State maintained during traversal. -/
 structure TraverseState where
   nodes : Array EffectNode := #[]
   nextId : Nat := 0
@@ -78,11 +68,11 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
   if state.depth >= state.maxDepth then return none
 
   match ← findRule e with
-  | none => defaultRecurse e lctx parentId
   | some rule =>
     match ← rule.analyze e lctx with
-    | none => defaultRecurse e lctx parentId
     | some result => createNode e lctx parentId result
+    | none => defaultRecurse e lctx parentId
+  | none => defaultRecurse e lctx parentId
 
 where
   createNode (e : Expr) (lctx : LocalContext) (parentId : Option Nat) (result : AnalyzeResult)
@@ -93,58 +83,42 @@ where
 
     let childInfos ← result.children.foldlM (init := #[]) fun acc (childExpr, edgeKind, edgeLabel) => do
       match ← analyzeExpr childExpr lctx (some nodeId) with
-      | some childId => return acc.push (childId, edgeKind, edgeLabel)
-      | none => return acc
+      | some childId => pure (acc.push (childId, edgeKind, edgeLabel))
+      | none => pure acc
 
     modify fun s => { s with depth := s.depth - 1 }
 
     let node : EffectNode := {
-      id := nodeId
-      expr := e
-      displayExpr := result.displayExpr.getD e
-      lctx := lctx
-      kind := result.kind
+      id := nodeId, expr := e, displayExpr := result.displayExpr.getD e, lctx, kind := result.kind
       forwardOutput := ← ppOptExpr lctx result.forwardOutput
       givenBack := ← ppOptExpr lctx result.givenBack
       stateEffect := result.stateEffect.toString
-      forwardDesc := result.forwardDesc
-      backwardDesc := result.backwardDesc
-      children := childInfos
-      parent := parentId
-      depth := state.depth
-      fromUnfolding := state.inUnfolding
-      extraMetadata := result.extraMetadata
+      forwardDesc := result.forwardDesc, backwardDesc := result.backwardDesc
+      children := childInfos, parent := parentId, depth := state.depth
+      fromUnfolding := state.inUnfolding, extraMetadata := result.extraMetadata
     }
     modify fun s => { s with nodes := s.nodes.push node }
     return some nodeId
 
-  tryUnfoldAndAnalyze (e : Expr) (lctx : LocalContext) (parentId : Option Nat)
-      : TraverseM (Option Nat) := do
+  tryUnfold (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
     let state ← get
     if state.depth > 1 then return none
 
-    let headFn := e.getAppFn
-    let args := e.getAppArgs
-    let some (name, us) := headFn.constName?.map (·, headFn.constLevels!) | return none
-
+    let some (name, us) := e.getAppFn.constName?.map (·, e.getAppFn.constLevels!) | return none
     if name.isAnonymous || name.isNum || name.hasMacroScopes then return none
 
-    let some constInfo := (← getEnv).find? name | return none
-    match constInfo with
-    | .defnInfo val =>
-      let body := (val.value.instantiateLevelParams val.levelParams us).beta args
-      let wasInUnfolding := state.inUnfolding
-      modify fun s => { s with inUnfolding := true }
-      let result ← analyzeExpr body lctx parentId
-      modify fun s => { s with inUnfolding := wasInUnfolding }
-      return result
-    | _ => return none
+    let some (.defnInfo val) := (← getEnv).find? name | return none
+    let body := (val.value.instantiateLevelParams val.levelParams us).beta e.getAppArgs
+    let wasInUnfolding := state.inUnfolding
+    modify fun s => { s with inUnfolding := true }
+    let result ← analyzeExpr body lctx parentId
+    modify fun s => { s with inUnfolding := wasInUnfolding }
+    return result
 
   defaultRecurse (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
     match e with
     | .app _ _ =>
-      if let some result := ← tryUnfoldAndAnalyze e lctx parentId then
-        return some result
+      if let some result := ← tryUnfold e lctx parentId then return some result
       let fnId? ← analyzeExpr e.getAppFn lctx parentId
       let mut firstArgId? : Option Nat := none
       for arg in e.getAppArgs do
@@ -152,7 +126,7 @@ where
           if firstArgId?.isNone then firstArgId? := some id
       return firstArgId?.orElse (fun () => fnId?)
 
-    | .const .. => tryUnfoldAndAnalyze e lctx parentId
+    | .const .. => tryUnfold e lctx parentId
 
     | .lam name ty body bi =>
       let fvarId ← mkFreshFVarId
@@ -176,150 +150,79 @@ where
 
 /-! ## Position Assignment -/
 
-/-- Build map from parent ID to array of child indices. -/
 def buildChildrenMap (nodes : Array EffectNode) : Std.HashMap Nat (Array Nat) := Id.run do
   let mut result : Std.HashMap Nat (Array Nat) := {}
   for h : i in [:nodes.size] do
-    let node := nodes[i]
-    if let some parentId := node.parent then
-      let existing := result.get? parentId |>.getD #[]
-      result := result.insert parentId (existing.push i)
+    if let some pid := nodes[i].parent then
+      result := result.insert pid ((result.get? pid |>.getD #[]).push i)
   return result
 
-/-- Remove duplicate (name, offset) pairs from positions. -/
 def deduplicatePositions (positions : Array (Expr × Nat)) : Array (Expr × Nat) := Id.run do
   let mut result : Array (Expr × Nat) := #[]
   let mut seen : Std.HashSet (Name × Nat) := {}
-  for (expr, offset) in positions do
-    if let some name := getHeadConstName expr then
-      if !seen.contains (name, offset) then
-        result := result.push (expr, offset)
-        seen := seen.insert (name, offset)
+  for (e, off) in positions do
+    if let some n := getHeadConstName e then
+      if !seen.contains (n, off) then
+        result := result.push (e, off)
+        seen := seen.insert (n, off)
   return result
 
-/-- Find the nth occurrence of a name in positions that hasn't been claimed. -/
-def findNthPosition (positions : Array (Expr × Nat)) (name : Name) (n : Nat)
-    (claimed : Std.HashSet Nat) : Option Nat :=
-  let matching := positions.filter fun (e, _) => getHeadConstName e == some name
-  matching.foldl (init := (0, none)) (fun (count, result) (_, offset) =>
-    if result.isSome then (count, result)
-    else if count == n && !claimed.contains offset then (count, some offset)
-    else (count + 1, result)
-  ) |>.2
-
-/-- State for BFS position assignment. -/
-structure PositionState where
-  nodes : Array EffectNode
-  claimed : Std.HashSet Nat := {}
-  occurrences : Std.HashMap Name Nat := {}
-  parentClaimed : Std.HashMap Nat (Std.HashSet Name) := {}
-
-/-- Process a single node during position assignment. -/
-def processNodePosition (state : PositionState) (nodeIdx : Nat)
-    (positions : Array (Expr × Nat)) : IO PositionState := do
-  if nodeIdx >= state.nodes.size then return state
-
-  let node := state.nodes[nodeIdx]!
-  let displayName := getHeadConstName node.displayExpr
-
-  -- Skip nodes from unfolded code
-  if node.fromUnfolding then
-    logToFile s!"[EffectFlow]   Node {node.id} ({node.kind}): SKIPPED (fromUnfolding=true)"
-    return state
-
-  -- Skip if parent already claimed this name
-  match node.parent, displayName with
-  | some pid, some name =>
-    if state.parentClaimed.get? pid |>.map (·.contains name) |>.getD false then
-      logToFile s!"[EffectFlow]   Node {node.id} ({node.kind}): SKIPPED (parent already claimed {name})"
-      return state
-  | _, _ => pure ()
-
-  -- Try to claim position
-  let some name := displayName | return state
-  let occIdx := state.occurrences.get? name |>.getD 0
-  let occurrences := state.occurrences.insert name (occIdx + 1)
-
-  match findNthPosition positions name occIdx state.claimed with
-  | some offset =>
-    logToFile s!"[EffectFlow]   Node {node.id} ({node.kind}): displayHead={name} occIdx={occIdx} -> byte {offset}"
-    let nodes := state.nodes.set! nodeIdx { node with position := some offset }
-    let claimed := state.claimed.insert offset
-    let existingNames := state.parentClaimed.get? node.id |>.getD {}
-    let parentClaimed := state.parentClaimed.insert node.id (existingNames.insert name)
-    return { nodes, claimed, occurrences, parentClaimed }
-  | none =>
-    logToFile s!"[EffectFlow]   Node {node.id} ({node.kind}): displayHead={name} occIdx={occIdx} -> NOT FOUND"
-    let existingNames := state.parentClaimed.get? node.id |>.getD {}
-    let parentClaimed := state.parentClaimed.insert node.id (existingNames.insert name)
-    return { state with occurrences, parentClaimed }
-
-/-- Add missing children to nodes based on parent relationships. -/
-def rebuildChildren (nodes : Array EffectNode) (childrenMap : Std.HashMap Nat (Array Nat))
-    : Array EffectNode :=
-  nodes.mapIdx fun _ node =>
-    let childIndices := childrenMap.get? node.id |>.getD #[]
-    let existingIds := node.children.map (·.1)
-    let newChildren := childIndices.foldl (init := node.children) fun acc idx =>
-      if idx < nodes.size then
-        let childId := nodes[idx]!.id
-        if existingIds.contains childId then acc
-        else acc.push (childId, "dataFlow", none)
-      else acc
-    { node with children := newChildren }
-
-/-- Assign positions to nodes via BFS from root. -/
-def assignPositionsInTreeOrder (nodes : Array EffectNode)
-    (allPositions : Array (Expr × Nat)) : IO (Array EffectNode) := do
+def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Nat))
+    : IO (Array EffectNode) := do
   if nodes.isEmpty then return nodes
 
   let positions := deduplicatePositions allPositions
   let childrenMap := buildChildrenMap nodes
-
   let some rootIdx := nodes.findIdx? (·.parent.isNone) | return nodes
-  logToFile s!"[EffectFlow] assignPositionsInTreeOrder: {nodes.size} nodes, rootIdx={rootIdx}"
 
-  for (expr, offset) in positions do
-    if let some n := getHeadConstName expr then
-      logToFile s!"[EffectFlow]   allPositions: byte {offset} -> {n}"
-
-  -- BFS traversal
-  let mut state : PositionState := { nodes }
+  -- BFS to assign positions in tree order
+  let mut result := nodes
+  let mut claimed : Std.HashSet Nat := {}
+  let mut occurrences : Std.HashMap Name Nat := {}
   let mut queue : Array Nat := #[rootIdx]
   let mut visited : Std.HashSet Nat := {}
 
   while !queue.isEmpty do
     let nodeIdx := queue[0]!
     queue := queue.eraseIdx! 0
-
     if visited.contains nodeIdx then continue
     visited := visited.insert nodeIdx
 
-    if nodeIdx < state.nodes.size then
-      state ← processNodePosition state nodeIdx positions
-      let childIndices := childrenMap.get? state.nodes[nodeIdx]!.id |>.getD #[]
-      for idx in childIndices do
+    if nodeIdx < result.size then
+      let node := result[nodeIdx]!
+
+      -- Skip unfolded nodes, try to assign position otherwise
+      if !node.fromUnfolding then
+        if let some name := getHeadConstName node.displayExpr then
+          let occIdx := occurrences.get? name |>.getD 0
+          occurrences := occurrences.insert name (occIdx + 1)
+
+          -- Find nth unclaimed position for this name
+          let matching := positions.filter fun (e, off) =>
+            getHeadConstName e == some name && !claimed.contains off
+          if let some (_, offset) := matching[occIdx]? then
+            result := result.set! nodeIdx { node with position := some offset }
+            claimed := claimed.insert offset
+
+      -- Enqueue children
+      for idx in childrenMap.get? result[nodeIdx]!.id |>.getD #[] do
         queue := queue.push idx
 
-  return rebuildChildren state.nodes childrenMap
+  -- Rebuild children arrays from parent relationships
+  return result.map fun node =>
+    let childIds := childrenMap.get? node.id |>.getD #[] |>.filterMap fun idx =>
+      if idx < result.size then
+        let childId := result[idx]!.id
+        if node.children.any (·.1 == childId) then none else some (childId, "dataFlow", none)
+      else none
+    { node with children := node.children ++ childIds }
 
 /-! ## Entry Point -/
 
 def analyze (e : Expr) (lctx : LocalContext)
-    (allPositions : Array (Expr × Nat) := #[])
-    (maxDepth : Nat := 100) : MetaM (Array EffectNode) := do
+    (allPositions : Array (Expr × Nat) := #[]) (maxDepth : Nat := 100)
+    : MetaM (Array EffectNode) := do
   let (_, state) ← analyzeExpr e lctx |>.run { maxDepth, allPositions }
-  assignPositionsInTreeOrder state.nodes allPositions
-
-/-! ## Utilities -/
-
-def isSignificantEffectExpr (e : Expr) : Bool :=
-  MonadPatterns.isMonadBind e ||
-  MonadPatterns.isStateGet e ||
-  MonadPatterns.isStatePut e ||
-  MonadPatterns.isStateModify e ||
-  MonadPatterns.isThrow e ||
-  MonadPatterns.isCatch e ||
-  MonadPatterns.isPure e
+  assignPositions state.nodes allPositions
 
 end LeanDag.EffectFlow

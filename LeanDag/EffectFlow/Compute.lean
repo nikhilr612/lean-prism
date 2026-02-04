@@ -7,17 +7,16 @@ import LeanDag.NameUtils
 import LeanDag.EffectFlow.Traverse
 
 /-!
-# Effect Flow DAG Builder
+# Effect Flow DAG Computation
 
-This module builds GenericDag structures from effect flow analysis results.
-The output has display_style="effectflow" and includes forward/backward
-interpretations in node metadata.
+Main entry point for computing effect flow DAGs from monadic Lean code.
 -/
 
 open Lean Elab Server Meta
 open LeanDag.Graph.MetaKey
+open LeanDag.EffectFlow
 
-namespace LeanDag.EffectFlow.Builder
+namespace LeanDag.EffectFlow
 
 /-! ## Binding Extraction -/
 
@@ -158,12 +157,15 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
 /-! ## Main Entry Point -/
 
 /-- Check if an InfoTree contains effectful monadic code.
-    Returns true if there are significant effect expressions. -/
-def isEffectfulTree (infoTree : InfoTree) : Bool :=
-  infoTree.foldInfo (init := false) fun _ info acc =>
+    Returns true if any registered rule matches an expression. -/
+def isEffectfulTree (infoTree : InfoTree) : IO Bool := do
+  let exprs := infoTree.foldInfo (init := #[]) fun _ info acc =>
     match info with
-    | .ofTermInfo termInfo => acc || isSignificantEffectExpr termInfo.expr
+    | .ofTermInfo termInfo => acc.push termInfo.expr
     | _ => acc
+  for e in exprs do
+    if ← hasMatchingRule e then return true
+  return false
 
 /-- Compute effect flow DAG from a snapshot and position.
     Returns None if not effectful code or analysis fails.
@@ -177,36 +179,33 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
   let fileUri := doc.meta.uri
 
   -- Check if this contains effectful code
-  unless isEffectfulTree snap.infoTree do
+  unless ← isEffectfulTree snap.infoTree do
     return none
 
-  -- Collect all significant effect expressions with their positions and ranges
-  -- We want to find the outermost one that spans the cursor position
-  let candidates := snap.infoTree.foldInfo (init := #[]) fun ctx info acc =>
+  -- Collect all term expressions with positions for filtering
+  let allTerms := snap.infoTree.foldInfo (init := #[]) fun ctx info acc =>
     match info with
-    | .ofTermInfo termInfo =>
-      if isSignificantEffectExpr termInfo.expr then
-        match info.pos?, info.tailPos? with
-        | some startPos, some endPos =>
-          let startLsp := text.utf8PosToLspPos startPos
-          let endLsp := text.utf8PosToLspPos endPos
-          -- Include expressions that start at/before cursor and end at/after cursor
-          -- This finds expressions that "contain" the cursor
-          if startLsp.line <= position.line && endLsp.line >= position.line then
-            acc.push (ctx, termInfo, startLsp, endLsp)
-          else acc
-        | some startPos, none =>
-          let startLsp := text.utf8PosToLspPos startPos
-          -- If no end position, just check if it starts before cursor
-          if startLsp.line <= position.line then
-            acc.push (ctx, termInfo, startLsp, startLsp)
-          else acc
-        | _, _ => acc
-      else acc
+    | .ofTermInfo termInfo => acc.push (ctx, termInfo, info.pos?, info.tailPos?)
     | _ => acc
 
+  -- Filter to significant effect expressions (those matching a rule)
+  let mut candidates : Array (ContextInfo × TermInfo × Lsp.Position × Lsp.Position) := #[]
+  for (ctx, termInfo, startPos?, endPos?) in allTerms do
+    if ← hasMatchingRule termInfo.expr then
+      match startPos?, endPos? with
+      | some startPos, some endPos =>
+        let startLsp := text.utf8PosToLspPos startPos
+        let endLsp := text.utf8PosToLspPos endPos
+        -- Include expressions that start at/before cursor and end at/after cursor
+        if startLsp.line <= position.line && endLsp.line >= position.line then
+          candidates := candidates.push (ctx, termInfo, startLsp, endLsp)
+      | some startPos, none =>
+        let startLsp := text.utf8PosToLspPos startPos
+        if startLsp.line <= position.line then
+          candidates := candidates.push (ctx, termInfo, startLsp, startLsp)
+      | _, _ => pure ()
+
   -- Sort by start position (ascending) to get outermost first
-  -- The outermost expression starts earliest
   let sorted := candidates.insertionSort fun (_, _, s1, _) (_, _, s2, _) =>
     s1.line < s2.line || (s1.line == s2.line && s1.character < s2.character)
 
@@ -287,4 +286,4 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
 
   return some dag
 
-end LeanDag.EffectFlow.Builder
+end LeanDag.EffectFlow

@@ -53,6 +53,11 @@ def findRule (e : Expr) : MetaM (Option EffectRule) := do
   let rules ← getRules
   return rules.find? fun r => r.appliesTo e
 
+/-- Check if any registered rule applies to an expression. -/
+def hasMatchingRule (e : Expr) : IO Bool := do
+  let rules ← getRules
+  return rules.any fun r => r.appliesTo e
+
 /-- Register a rule. Can be called from `initialize` blocks. -/
 def registerRule (rule : EffectRule) : IO Unit :=
   rulesRef.modify (insertSorted · rule)

@@ -1,6 +1,7 @@
 import Lean
 import Std.Internal.Async
 import LeanDag.Protocol
+import LeanDag.Logging
 
 open Lean
 open Std.Net
@@ -19,6 +20,28 @@ builtin_initialize navigateHandlerRef : IO.Ref (Option NavigateHandler) ← IO.m
 /-- Set the navigate handler. Called from LspServer after capturing serverRequestEmitter. -/
 def setNavigateHandler (handler : NavigateHandler) : IO Unit :=
   navigateHandlerRef.set (some handler)
+
+/-! ## Port Configuration -/
+
+/-- Default port range for TUI servers. Each worker gets a unique port from this range. -/
+def defaultPortRangeMin : UInt16 := 9742
+def defaultPortRangeMax : UInt16 := 9842
+
+/-- Parse port from environment variable string. -/
+def parsePort (s : String) (default_ : UInt16) : UInt16 :=
+  match s.toNat? with
+  | some n => if n > 0 && n < 65536 then n.toUInt16 else default_
+  | none => default_
+
+/-- Get TCP port range from environment or use defaults. -/
+def getPortRange : IO (UInt16 × UInt16) := do
+  let minPort ← match ← IO.getEnv "LEAN_DAG_PORT_MIN" with
+    | some s => pure (parsePort s defaultPortRangeMin)
+    | none => pure defaultPortRangeMin
+  let maxPort ← match ← IO.getEnv "LEAN_DAG_PORT_MAX" with
+    | some s => pure (parsePort s defaultPortRangeMax)
+    | none => pure defaultPortRangeMax
+  return (minPort, maxPort)
 
 /-! ## Client Connection -/
 
@@ -219,6 +242,58 @@ def start (srv : TcpServer) : IO Unit := do
   let _ ← IO.asTask do
     (acceptLoop srv).block
 
+/-- Try to create a TcpServer on the given port. Returns none if port is in use. -/
+def tryCreate (port : UInt16) (mode : ServerOperatingMode)
+    (fileUri : Option String) (minPort maxPort : UInt16) : IO (Option TcpServer) := do
+  try
+    let srv ← TcpServer.create port mode fileUri minPort maxPort
+    return some srv
+  catch _ =>
+    return none
+
+/-- Find an available port and create the server. -/
+def createWithAvailablePort (minPort maxPort : UInt16) (mode : ServerOperatingMode)
+    (fileUri : Option String) : IO (Option TcpServer) := do
+  let mut port := minPort
+  while port ≤ maxPort do
+    if let some srv ← tryCreate port mode fileUri minPort maxPort then
+      return some srv
+    port := port + 1
+  return none
+
 end TcpServer
+
+/-! ## Global Server Management -/
+
+/-- Global reference to the TUI TCP server (if started). -/
+builtin_initialize tuiServerRef : IO.Ref (Option TcpServer) ← IO.mkRef none
+
+/-- Lazily start the TCP server on first use. Returns the server if available.
+    The fileUri parameter is used to identify which file this worker is handling. -/
+def ensureTuiServer (fileUri : Option String := none) : IO (Option TcpServer) := do
+  match ← tuiServerRef.get with
+  | some srv => return some srv
+  | none =>
+    logToFile "ensureTuiServer: starting TCP server lazily"
+    try
+      let (minPort, maxPort) ← getPortRange
+      let fileDesc := fileUri.getD "unknown file"
+      logToFile s!"Looking for available port in range {minPort}-{maxPort} for {fileDesc}"
+      match ← TcpServer.createWithAvailablePort minPort maxPort .library fileUri with
+      | some srv =>
+        logToFile s!"TCP server created on port {srv.port}"
+        srv.start
+        tuiServerRef.set (some srv)
+        logToFile s!"TCP server started on port {srv.port} for {fileDesc}"
+        IO.eprintln s!"[LeanDag] TCP server started on port {srv.port} for {fileDesc}"
+        return some srv
+      | none =>
+        logToFile s!"No available port in range {minPort}-{maxPort}"
+        IO.eprintln s!"[LeanDag] No available port in range {minPort}-{maxPort}"
+        return none
+    catch e =>
+      logToFile s!"Failed to start TCP server: {e}"
+      IO.eprintln s!"[LeanDag] Failed to start TCP server: {e}"
+      return none
 
 end LeanDag
