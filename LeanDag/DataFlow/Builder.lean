@@ -11,9 +11,8 @@ import LeanDag.DataFlow.Traverse
 open Lean Elab Server Meta
 open LeanDag (logToFile getDefinitionName)
 open LeanDag.Graph.DataFlowKind
-open LeanDag.DataFlow (unwrapMdata)
 open LeanDag.DataFlow.TermPatterns (isIfThenElse getIfThenElseBranches
-  isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition)
+  isMatchExpr flattenConjunction extractBoolCondition)
 
 namespace LeanDag.DataFlow.Builder
 
@@ -143,19 +142,6 @@ def formatBindings (ppCtx : PPContext) (lctx : LocalContext) (binderCache : Bind
 
 /-! ## Term Info Collection -/
 
-/-- Convert DataFlow.NodeKind to local NodeKind. -/
-def convertNodeKind : LeanDag.DataFlow.NodeKind → NodeKind
-  | .binding _ => .letBinding
-  | .lambda _ => .lambda
-  | .branch label =>
-    if label == "then" then .thenBranch
-    else if label == "else" then .elseBranch
-    else .matchArm
-  | .condition => .ifCondition
-  | .conditionPart _ => .conditionPart
-  | .matchScrutinee => .matchExpr
-  | .result => .other
-
 /-- Get the node kind for an expression using pattern detection.
     Uses the pattern detection functions to determine the node kind. -/
 def getNodeKind (e : Expr) : NodeKind :=
@@ -239,10 +225,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
       -- Flatten condition into parts (e.g., a && b && c → [a, b, c])
       -- Use extractBoolCondition to handle `@Eq Bool boolExpr true` patterns
       let boolExpr := extractBoolCondition cond
-      _ ← logToFile s!"    isConjunction(bool): {isConjunction boolExpr}"
-
       let condParts := flattenConjunction boolExpr
-      _ ← logToFile s!"    condParts.length: {condParts.length}"
       let mut condPartSteps : List ParsedTermStep := []
 
       -- Create nodes for each condition part
@@ -308,10 +291,17 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
       let typeStr ← ctx.runMetaM lctx do
         let ty ← Meta.inferType termInfo.expr
         -- If this is a function type (from a lambda), extract the codomain (return type)
-        let goalTy := match ty with
-          | .forallE _ _ body _ => body  -- Get the return type
-          | _ => ty
-        pure (← ppExprWithInfos ppCtx goalTy).fmt.pretty
+        -- Instantiate with a fresh fvar and update ppCtx to avoid de Bruijn indices or _fvar in output
+        match ty with
+        | .forallE name domain body bi =>
+          Meta.withLocalDecl name bi domain fun fvar => do
+            let goalTy := body.instantiate1 fvar
+            -- Get updated local context that includes the new fvar
+            let lctx' ← getLCtx
+            let ppCtx' := ctx.toPPContext lctx'
+            pure (← ppExprWithInfos ppCtx' goalTy).fmt.pretty
+        | _ =>
+          pure (← ppExprWithInfos ppCtx ty).fmt.pretty
 
       let step : ParsedTermStep := {
         expression := exprStr
@@ -348,23 +338,6 @@ def nodeKindToString : NodeKind → String
   | .matchArm => branch
   | .other => result
 
-/-- Convert navigation location to JSON. -/
-def navigationLocationToJson (loc : NavigationTargetLocation) : Json :=
-  Json.mkObj [
-    ("uri", loc.uri),
-    ("position", Json.mkObj [
-      ("line", loc.position.line),
-      ("character", loc.position.character)
-    ])
-  ]
-
-/-- Convert navigation targets to JSON. -/
-def navigationTargetsToJson (nav : PreresolvedNavigationTargets) : Json :=
-  Json.mkObj [
-    ("definition", nav.definition.map navigationLocationToJson |>.getD Json.null),
-    ("type_definition", nav.typeDefinition.map navigationLocationToJson |>.getD Json.null)
-  ]
-
 /-- Convert bindings to JSON for metadata. -/
 def bindingsToJson (bindings : Array LocalBinding) : Json :=
   .arr (bindings.map fun b => Json.mkObj [
@@ -375,8 +348,7 @@ def bindingsToJson (bindings : Array LocalBinding) : Json :=
       | .letBind => "let_bind"
       | .funParam => "fun_param"
       | .matchVar => "match_var"
-      | .forVar => "for_var"),
-    ("navigation_locations", b.navigationLocations.map navigationTargetsToJson |>.getD Json.null)
+      | .forVar => "for_var")
   ])
 
 /-- Intermediate node during DAG construction. -/

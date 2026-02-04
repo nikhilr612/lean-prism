@@ -65,6 +65,7 @@ A decomposition rule returns:
 - `nodes`: The nodes extracted from this expression
 - `children`: Optional explicit child expressions to recurse into.
   If `none`, the framework uses default children based on expression structure.
+- `displayExpr`: Optional expression for label display (with children elided).
 -/
 structure DecomposeResult where
   /-- Nodes produced by this decomposition -/
@@ -72,6 +73,9 @@ structure DecomposeResult where
   /-- Child expressions to recursively process.
       `none` means use default children for this expression type. -/
   children : Option (Array Expr) := none
+  /-- Optional expression for label display (children can be elided).
+      If `none`, the full expression is pretty-printed. -/
+  displayExpr : Option Expr := none
   deriving Inhabited
 
 /-- Empty decomposition result (rule doesn't apply). -/
@@ -85,6 +89,10 @@ def DecomposeResult.single (kind : NodeKind) (expr : Expr) (pos : Option Nat := 
 /-- Single node with explicit children. -/
 def DecomposeResult.withChildren (kind : NodeKind) (expr : Expr) (children : Array Expr) (pos : Option Nat := none) : DecomposeResult :=
   { nodes := #[{ kind, expr, position := pos }], children := some children }
+
+/-- Single node with explicit children and display expression. -/
+def DecomposeResult.withDisplay (kind : NodeKind) (expr : Expr) (children : Array Expr) (displayExpr : Expr) (pos : Option Nat := none) : DecomposeResult :=
+  { nodes := #[{ kind, expr, position := pos }], children := some children, displayExpr := some displayExpr }
 
 /-! ## Expression Utilities -/
 

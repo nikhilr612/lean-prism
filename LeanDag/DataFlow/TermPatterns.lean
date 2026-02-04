@@ -187,7 +187,8 @@ def ifThenElseRule : Rule where
       let elseNode : ProtoNode := { kind := .branch "else", expr := elseBr }
 
       let allNodes := condNodes ++ #[condNode, thenNode, elseNode]
-      return some { nodes := allNodes, children := some #[thenBr, elseBr] }
+      -- Use condition as displayExpr; Builder will format as "if <cond> then ... else ..."
+      return some { nodes := allNodes, children := some #[thenBr, elseBr], displayExpr := some boolCond }
     | none => return none
 
 /-- Rule for boolean conjunction (&&).
@@ -226,7 +227,8 @@ def matchRule : Rule where
       let label := s!"arm {i + 1}"
       nodes := nodes.push { kind := .branch label, expr := arm }
 
-    return some { nodes, children := some arms }
+    -- Use scrutinee as displayExpr; Builder will format as "match <scrut> with ..."
+    return some { nodes, children := some arms, displayExpr := scrutinee }
 
 /-! ## Rule Registration -/
 
