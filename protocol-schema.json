@@ -302,7 +302,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "Node kind (interpretation depends on display style). For proof: 'tactic'. For dataflow: 'binding', 'lambda', 'branch', 'condition'. For effectflow: 'stateRead', 'stateWrite', 'effectBind', 'effectThrow', 'effectCatch', 'effectReturn', 'pure'."
+          "description": "Node kind (interpretation depends on display style). For proof: 'tactic'. For dataflow: 'binding', 'lambda', 'branch', 'condition', 'conditionPart', 'matchScrutinee', 'result', 'application'. For effectflow: 'stateRead', 'stateWrite', 'effectBind', 'effectThrow', 'effectCatch', 'effectReturn', 'pure'."
         },
         "position": {
           "$ref": "#/$defs/LineCharacterPosition",

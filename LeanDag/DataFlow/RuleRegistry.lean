@@ -63,4 +63,11 @@ def findAllRules (e : Expr) : MetaM (Array Rule) := do
 def registerRule (rule : Rule) : IO Unit :=
   rulesRef.modify (insertSorted · rule)
 
+/-- Check if any registered rule applies to an expression.
+    Handles mdata unwrapping before checking rules.
+    Pure function that takes rules array explicitly. -/
+def anyRuleApplies (rules : Array Rule) (e : Expr) : Bool :=
+  let e := unwrapMdata e
+  rules.any fun r => r.appliesTo e
+
 end LeanDag.DataFlow

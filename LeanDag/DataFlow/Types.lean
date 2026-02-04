@@ -33,6 +33,8 @@ inductive NodeKind where
   | matchScrutinee
   /-- Final expression (leaf node) -/
   | result
+  /-- Function application: `f x y ...` -/
+  | application (name : Name)
   deriving Inhabited, BEq, Repr
 
 /-- Convert NodeKind to a display string. -/
@@ -44,6 +46,7 @@ def NodeKind.toString : NodeKind → String
   | .conditionPart i => s!"condition[{i}]"
   | .matchScrutinee => "match"
   | .result => "result"
+  | .application name => s!"apply {name}"
 
 instance : ToString NodeKind := ⟨NodeKind.toString⟩
 
@@ -85,6 +88,13 @@ def DecomposeResult.single (kind : NodeKind) (expr : Expr) (pos : Option Nat := 
 /-- Single node with explicit children. -/
 def DecomposeResult.withChildren (kind : NodeKind) (expr : Expr) (children : Array Expr) (pos : Option Nat := none) : DecomposeResult :=
   { nodes := #[{ kind, expr, position := pos }], children := some children }
+
+/-! ## Expression Utilities -/
+
+/-- Unwrap mdata wrappers from an expression. -/
+def unwrapMdata : Expr → Expr
+  | .mdata _ inner => unwrapMdata inner
+  | e => e
 
 /-! ## Default Children Extraction -/
 

@@ -110,42 +110,34 @@ def decompose (e : Expr) (lctx : LocalContext) (maxDepth : Nat := 100) : MetaM (
 
 /-! ## Significant Expression Filter -/
 
-/-- Check if an expression is "significant" for data flow visualization.
-    We want: let-bindings, lambda abstractions, if-then-else, match.
-    We DON'T want: internal elaboration details, trivial applications. -/
-def isSignificantExpr (e : Expr) : Bool :=
-  match e with
-  | .letE .. => true
-  | .lam .. => true
-  | .mdata _ inner => isSignificantExpr inner
-  | .app .. => TermPatterns.isIfThenElse e || TermPatterns.isMatchExpr e
-  | _ => false
-
-/-- Decompose only significant expressions, skipping internal details. -/
-partial def decomposeSignificant (e : Expr) (lctx : LocalContext) : TraverseM (Array ProtoNode) := do
+/-- Decompose only significant expressions (those matching registered rules),
+    skipping internal elaboration details.
+    Takes rules array to avoid repeated IO lookups. -/
+partial def decomposeSignificant (rules : Array Rule) (e : Expr) (lctx : LocalContext)
+    : TraverseM (Array ProtoNode) := do
   let state ← get
 
   if state.depth >= state.maxDepth then
     return #[]
 
-  if isSignificantExpr e then
-    -- This expression is significant - decompose it normally
+  if anyRuleApplies rules e then
     decomposeExpr e lctx
   else
-    -- Not significant - just recurse into children without creating nodes
     let children := getDefaultChildren e
     let mut childNodes : Array ProtoNode := #[]
     modify fun s => { s with depth := s.depth + 1 }
     for child in children do
-      let subNodes ← decomposeSignificant child lctx
+      let subNodes ← decomposeSignificant rules child lctx
       childNodes := childNodes ++ subNodes
     modify fun s => { s with depth := s.depth - 1 }
     return childNodes
 
 /-- Decompose expression, only keeping significant nodes.
     This is the recommended entry point for visualization. -/
-def decomposeForVisualization (e : Expr) (lctx : LocalContext) (maxDepth : Nat := 100) : MetaM (Array ProtoNode) := do
-  let (nodes, _) ← decomposeSignificant e lctx |>.run { maxDepth }
+def decomposeForVisualization (e : Expr) (lctx : LocalContext) (maxDepth : Nat := 100)
+    : MetaM (Array ProtoNode) := do
+  let rules ← getRules
+  let (nodes, _) ← decomposeSignificant rules e lctx |>.run { maxDepth }
   return nodes
 
 end LeanDag.DataFlow

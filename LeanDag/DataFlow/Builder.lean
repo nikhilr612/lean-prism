@@ -11,8 +11,9 @@ import LeanDag.DataFlow.Traverse
 open Lean Elab Server Meta
 open LeanDag (logToFile getDefinitionName)
 open LeanDag.Graph.DataFlowKind
-open LeanDag.DataFlow.TermPatterns (unwrapMdata isIfThenElse getIfThenElseBranches
-  isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition)
+open LeanDag.DataFlow (unwrapMdata)
+open LeanDag.DataFlow.TermPatterns (isIfThenElse getIfThenElseBranches
+  isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition isMeaningfulApp)
 
 namespace LeanDag.DataFlow.Builder
 
@@ -39,6 +40,7 @@ inductive NodeKind
   | elseBranch    -- else branch of if-then-else
   | matchExpr     -- match e with ...
   | matchArm      -- | pattern => body
+  | application   -- function application
   | other         -- fallback
   deriving Inhabited, BEq
 
@@ -142,11 +144,6 @@ def formatBindings (ppCtx : PPContext) (lctx : LocalContext) (binderCache : Bind
 
 /-! ## Term Info Collection -/
 
-/-- Check if this is a user-level term worth showing in the DAG.
-    Uses the DataFlow framework's rule-based detection. -/
-def isSignificantTerm (termInfo : Elab.TermInfo) : Bool :=
-  LeanDag.DataFlow.isSignificantExpr termInfo.expr
-
 /-- Convert DataFlow.NodeKind to local NodeKind. -/
 def convertNodeKind : LeanDag.DataFlow.NodeKind → NodeKind
   | .binding _ => .letBinding
@@ -158,6 +155,7 @@ def convertNodeKind : LeanDag.DataFlow.NodeKind → NodeKind
   | .condition => .ifCondition
   | .conditionPart _ => .conditionPart
   | .matchScrutinee => .matchExpr
+  | .application _ => .application
   | .result => .other
 
 /-- Get the node kind for an expression using pattern detection.
@@ -167,11 +165,15 @@ def getNodeKind (e : Expr) : NodeKind :=
   else if e.isLambda then .lambda
   else if TermPatterns.isIfThenElse e then .ifCondition
   else if TermPatterns.isMatchExpr e then .matchExpr
+  else if TermPatterns.isMeaningfulApp e then .application
   else .other
 
 /-- Collect TermInfo nodes from InfoTree using foldInfo. -/
 def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
     : RequestM (List ParsedTermStep) := do
+  -- Fetch rules once for significance checks
+  let rules ← LeanDag.DataFlow.getRules
+
   -- Debug: log unique expression constructor names
   let allCtors := infoTree.foldInfo (init := []) fun _ info acc =>
     match info with
@@ -190,7 +192,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
   let (infoPos, infoRange, stxRange, none_) := infoTree.foldInfo (init := (0, 0, 0, 0)) fun _ info (ip, ir, sr, n) =>
     match info with
     | .ofTermInfo termInfo =>
-      if isSignificantTerm termInfo then
+      if LeanDag.DataFlow.anyRuleApplies rules termInfo.expr then
         match info.pos?, info.range?, termInfo.stx.getRange? with
         | some _, _, _ => (ip + 1, ir, sr, n)
         | none, some _, _ => (ip, ir + 1, sr, n)
@@ -203,7 +205,7 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
   let steps := infoTree.foldInfo (init := []) fun ctx info acc =>
     match info with
     | .ofTermInfo termInfo =>
-      if isSignificantTerm termInfo then
+      if LeanDag.DataFlow.anyRuleApplies rules termInfo.expr then
         -- Try multiple position sources
         let pos? := info.pos? <|> (info.range?.map (·.start)) <|> (termInfo.stx.getRange?.map (·.start))
         match pos? with
@@ -347,6 +349,7 @@ def nodeKindToString : NodeKind → String
   | .elseBranch => branch
   | .matchExpr => matchScrutinee
   | .matchArm => branch
+  | .application => application
   | .other => result
 
 /-- Convert bindings to JSON for metadata. -/
