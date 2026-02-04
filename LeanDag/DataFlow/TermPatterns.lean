@@ -54,12 +54,14 @@ def getIfThenElseBranches (e : Expr) : Option (Expr × Expr × Expr) :=
     else none
   | _ => none
 
-/-- Check if expression is a match/casesOn expression. -/
+/-- Check if expression is a match/casesOn expression.
+    Matches casesOn, recOn, and match_* auxiliary definitions. -/
 def isMatchExpr (e : Expr) : Bool :=
   match (unwrapMdata e).getAppFn with
   | .const name _ =>
     match name with
-    | .str _ s => s == "casesOn" || s == "recOn"
+    | .str _ s =>
+      s == "casesOn" || s == "recOn" || s.startsWith "match_"
     | _ => false
   | _ => false
 

@@ -14,9 +14,14 @@ def String.isHygienic (s : String) : Bool :=
 def String.isUserVisible (s : String) : Bool :=
   !s.isEmpty && s != "[anonymous]" && !s.isHygienic
 
-/-- Check if a name follows the elaborator's synthetic parameter naming pattern (x_N or a_N). -/
+/-- Check if a name follows the elaborator's synthetic parameter naming pattern.
+    Lean may represent these as Name.num (resulting in "x.1") or Name.str (resulting in "x_1"). -/
 def String.isSyntheticParamName (s : String) : Bool :=
-  (s.startsWith "x_" || s.startsWith "a_") && (s.drop 2).all Char.isDigit
+  -- Handle Name.str pattern: "x_1", "a_2", etc.
+  let underscorePattern := (s.startsWith "x_" || s.startsWith "a_") && (s.drop 2).all Char.isDigit
+  -- Handle Name.num pattern: "x.1", "a.2", etc.
+  let dotPattern := (s.startsWith "x." || s.startsWith "a.") && (s.drop 2).all Char.isDigit
+  underscorePattern || dotPattern
 
 def String.filterName (s : String) : String :=
   if s.isUserVisible then s else ""

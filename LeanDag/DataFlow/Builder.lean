@@ -199,6 +199,26 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
     | _ => (ip, ir, sr, n)
   _ ← logToFile s!"    significant: info.pos={infoPos}, info.range={infoRange}, stx.range={stxRange}, none={none_}"
 
+  -- Collect lambda info for debugging
+  let lambdaInfos := infoTree.foldInfo (init := []) fun _ info acc =>
+    match info with
+    | .ofTermInfo termInfo =>
+      if termInfo.expr.isLambda then
+        if let .lam name _ body _ := termInfo.expr then
+          let nameStr := name.toString
+          let isSynthetic := nameStr.isSyntheticParamName
+          let bodyFn := (unwrapMdata body).getAppFn
+          let bodyFnName := if let .const n _ := bodyFn then n.toString else s!"non-const:{bodyFn.ctorName}"
+          let isMatch := TermPatterns.isMatchExpr (unwrapMdata body)
+          let isElab := TermPatterns.isElaborationLambda termInfo.expr
+          let ruleApplies := LeanDag.DataFlow.anyRuleApplies rules termInfo.expr
+          (nameStr, isSynthetic, bodyFnName, isMatch, isElab, ruleApplies) :: acc
+        else acc
+      else acc
+    | _ => acc
+  for (nameStr, isSynthetic, bodyFnName, isMatch, isElab, ruleApplies) in lambdaInfos do
+    _ ← logToFile s!"    lambda: name={nameStr} isSynthetic={isSynthetic} bodyFn={bodyFnName} isMatch={isMatch} isElab={isElab} ruleApplies={ruleApplies}"
+
   let steps := infoTree.foldInfo (init := []) fun ctx info acc =>
     match info with
     | .ofTermInfo termInfo =>
