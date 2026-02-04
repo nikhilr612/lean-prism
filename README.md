@@ -1,19 +1,21 @@
-# Lean DAG
+# Lean DAG LSP
 
-Enables [Lean](https://lean-lang.org/) users to wire up a separate info view along diagnostics in their IDE if their IDE does not support an info view. An info view is a [proof assistant](https://en.wikipedia.org/wiki/Proof_assistant)-specific user interface that helps mathematicians / developers while writing proofs.
+**A terminal-only LSP for Lean4 focused on proof and program state visualisation.** Enables [Lean](https://lean-lang.org/) users to wire up a separate info view along diagnostics in their IDE if their IDE does not support an info view.
 
-See also, the official [Lean Info-View source](https://github.com/leanprover/vscode-lean4/tree/master/lean4-infoview).
+An info view is a [proof assistant](https://en.wikipedia.org/wiki/Proof_assistant)-specific user interface that helps mathematicians / developers while writing proofs. See also, the official [Lean Info-View source](https://github.com/leanprover/vscode-lean4/tree/master/lean4-infoview). This project goes a bit further and exposes an additional server of a TCP port. This bi-directional TCP server connection exposes data about the proof / program state that can be used to visualize your code.
 
-Current features:
+Screenshot:
+
+![](./screenshot.png)
+
+Types of representations implemented:
 
 - Showing simple open goals and hypotheses
-- Showing [directed acyclic graph (DAG)](https://en.wikipedia.org/wiki/Directed_acyclic_graph) of your proof / program
-- Using several Lean file buffers simultaneously
+- Semantic tableau / tree of a Lean proof written with tactics.
+- Data flow: a view similar to semantic tableau but for term-style code. This may be constructive proofs or just pure functional programming
+- Effect flow: a flow similar to how Aeneas analyzes Rust programs. It computes the forward and backward effects for stateful (or monadic in general) computations.
 
-Types of programming supported:
-
-- Tactic-mode proof construction view
-- Term-mode proof construction view (under construction)
+The flow views are extensible by users and users can provide custom rules for analyzing specific patterns.
 
 Not supported: HTML and JS-based widgets.
 
@@ -29,6 +31,8 @@ rev = "main"
 ```
 
 ## Usage (for Normal Users)
+
+You need something that can run this library as an LSP server.
 
 See the documentation on [`lean-tui`](https://codeberg.org/wvhulle/lean-tui) for an example on how to use this library.
 

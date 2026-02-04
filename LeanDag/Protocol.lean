@@ -9,7 +9,11 @@ namespace LeanDag
 
 gen_types_from_schema "../protocol-schema.json"
 
-
+instance : ToString DisplayStyle where
+  toString z :=  match z with
+    | .effectflow => "effect flow style"
+    | .dataflow => "data flow style"
+    | _ => "generic style"
 
 open Lean.Widget (DiffTag)
 

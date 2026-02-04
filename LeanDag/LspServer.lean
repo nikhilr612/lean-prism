@@ -98,33 +98,19 @@ Chain onto textDocument/hover to compute and broadcast proof DAG to TUI clients.
 This uses the same worker that already has elaboration cached, avoiding redundant work.
 -/
 
-/-- Classification of InfoTree for DAG dispatch. -/
-inductive TreeKind
-  | proof      -- Tactic-mode proof
-  | effectflow -- Term-mode with monadic effects
-  | dataflow   -- Pure term-mode (functional style)
-  deriving Repr
-
-/-- Classify an InfoTree to determine which DAG style to use. -/
-def classifyTree (tree : InfoTree) : IO TreeKind := do
-  if isTermModeTree tree then
-    if ← EffectFlow.isEffectfulTree tree then return .effectflow else return .dataflow
+/-- Compute DAG by classifying the InfoTree and dispatching to the appropriate handler. -/
+def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
+  if !isTermModeTree snap.infoTree then
+    computeProofDag snap position
+  else if ← EffectFlow.isEffectfulTree snap.infoTree then
+    EffectFlow.computeEffectFlowDag snap position
   else
-    return .proof
-
-/-- Compute DAG based on tree classification. -/
-def computeDagForKind (kind : TreeKind) (snap : Snapshot) (position : Lsp.Position)
-    : RequestM (Option GenericDag) :=
-  match kind with
-  | .proof      => computeProofDag snap position
-  | .effectflow => EffectFlow.computeEffectFlowDag snap position
-  | .dataflow   => computeFunctionalDag snap position
+    computeFunctionalDag snap position
 
 /-- Broadcast DAG to TUI server with logging. -/
 def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)
-    (dag : Option GenericDag) (kind : TreeKind) : IO Unit := do
-  let kindName := match kind with
-    | .proof => "proof" | .effectflow => "effectflow" | .dataflow => "dataflow"
+    (dag : Option GenericDag) : IO Unit := do
+  let kindName := dag.map (fun d => ToString.toString d.displayStyle) |>.getD "none"
   let nodeCount := dag.map (·.nodes.size) |>.getD 0
   logToFile s!"  broadcasting dag ({kindName}): nodes={nodeCount}"
   srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
@@ -139,9 +125,8 @@ def rebroadcastProofDag : RequestM (RequestTask Unit) := do
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   RequestM.withWaitFindSnapAtPos position fun snap => do
-    let kind ← classifyTree snap.infoTree
-    let dag ← computeDagForKind kind snap position
-    broadcastDag srv uri position dag kind
+    let dag ← computeDag snap position
+    broadcastDag srv uri position dag
 
 /-- Compute and broadcast proof DAG when hover request is received.
 
@@ -179,9 +164,8 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
 
   -- Compute and broadcast DAG using cached elaboration
   RequestM.withWaitFindSnapAtPos position fun snap => do
-    let kind ← classifyTree snap.infoTree
-    let dag ← computeDagForKind kind snap position
-    broadcastDag srv uri position dag kind
+    let dag ← computeDag snap position
+    broadcastDag srv uri position dag
 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/hover" Lsp.HoverParams (Option Lsp.Hover)

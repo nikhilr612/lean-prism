@@ -123,11 +123,18 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
 def anyRuleApplies (rules : Array EffectRule) (e : Expr) : Bool :=
   rules.any fun r => r.appliesTo e
 
-/-- Check if an InfoTree contains effectful monadic code. -/
+/-- Check if expression is a truly effectful monadic operation.
+    Only bind, state ops, throw, and catch indicate monadic code.
+    if-then-else and pure can appear in non-monadic code. -/
+def isMonadicExpr (e : Expr) : Bool :=
+  isMonadBind e || isStateGet e || isStatePut e || isStateModify e || isThrow e || isCatch e
+
+/-- Check if an InfoTree contains effectful monadic code.
+    Returns true only if there are actual monadic operations (bind, state, throw/catch),
+    not just if-then-else or pure which can appear in non-monadic code. -/
 def isEffectfulTree (infoTree : InfoTree) : IO Bool := do
-  let rules ← getRules
   let terms := collectTerms infoTree
-  return terms.any fun t => anyRuleApplies rules t.termInfo.expr
+  return terms.any fun t => isMonadicExpr t.termInfo.expr
 
 /-- Compute effect flow DAG from a snapshot and position.
     Returns None if not effectful code or analysis fails.
