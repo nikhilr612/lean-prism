@@ -630,6 +630,20 @@
             "position"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Sent when the TUI client is ready to receive data. The server responds with the current cursor position and DAG if available. This allows late-connecting clients to receive the current state.",
+          "x-field-order": ["type"],
+          "properties": {
+            "type": {
+              "const": "Ready"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
         }
       ],
       "description": "Commands sent from the lean-tui client to the lean-dag server. Each command is a single JSON object terminated by a newline."

@@ -184,6 +184,16 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
             -- Note: In library mode, this command cannot be directly handled here
             -- because we don't have access to the document context.
             -- The lean-tui client should use its own RPC client instead.
+          | .ready =>
+            IO.eprintln s!"[TcpServer] Received ready command from client {client.id}"
+            -- Send cached state to the client
+            let state ← srv.cachedState.get
+            if let some info := state.cursor then
+              IO.eprintln s!"[TcpServer] Sending cached cursor to ready client {client.id}"
+              let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
+            if let some cached := state.dag then
+              IO.eprintln s!"[TcpServer] Sending cached DAG to ready client {client.id}"
+              let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
         | .error e =>
           IO.eprintln s!"[TcpServer] Failed to parse command: {e}"
 
