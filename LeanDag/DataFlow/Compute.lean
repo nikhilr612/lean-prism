@@ -15,7 +15,7 @@ Uses the rule-based decomposition system from `LeanDag.DataFlow.RuleRegistry`.
 -/
 
 open Lean Elab Server Meta
-open LeanDag (logToFile getDefinitionName)
+open LeanDag (log getDefinitionName)
 open LeanDag.SearchExpression (CollectedTerm collectTerms findOutermostTerm findCurrentNodeId buildBinderCache)
 open LeanDag.DataFlow
 
@@ -98,19 +98,19 @@ def collectTermInfosPure (pctx : TermParserContext) (infoTree : InfoTree)
   let rules ← getRules
   let terms := collectTerms infoTree
 
-  logToFile s!"  [collectTermInfosPure] rules.size={rules.size}, terms.size={terms.size}"
+  log s!"  [collectTermInfosPure] rules.size={rules.size}, terms.size={terms.size}"
 
   -- Debug: find terms that match rules
   let matchingTerms := terms.filter fun t => anyRuleApplies rules t.termInfo.expr
-  logToFile s!"  [collectTermInfosPure] matchingTerms.size={matchingTerms.size}"
+  log s!"  [collectTermInfosPure] matchingTerms.size={matchingTerms.size}"
   for term in matchingTerms.take 3 do
     let exprKind := term.termInfo.expr.ctorName
-    logToFile s!"  [collectTermInfosPure] MATCHING term kind={exprKind}"
+    log s!"  [collectTermInfosPure] MATCHING term kind={exprKind}"
 
   -- Find outermost matching expression using shared utility
   let some term := findOutermostTerm terms pctx.text pctx.position (anyRuleApplies rules ·)
     | do
-      logToFile s!"  [collectTermInfosPure] No outermost term found matching rules"
+      log s!"  [collectTermInfosPure] No outermost term found matching rules"
       return []
 
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
@@ -296,10 +296,10 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
 /-- Parse term-mode InfoTree and build GenericDag with dataflow display style. Pure version. -/
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     (text : FileMap) (fileUri : String) : IO (Option GenericDag) := do
-  logToFile s!"computeFunctionalDagPure: position={position}"
+  log s!"computeFunctionalDagPure: position={position}"
 
   let isTermMode := isTermModeTree infoTree
-  logToFile s!"  isTermModeTree={isTermMode}"
+  log s!"  isTermModeTree={isTermMode}"
   unless isTermMode do return none
 
   let pctx : TermParserContext := {
@@ -310,14 +310,14 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
   }
 
   let steps ← collectTermInfosPure pctx infoTree
-  logToFile s!"  collectTermInfos returned {steps.length} steps"
+  log s!"  collectTermInfos returned {steps.length} steps"
   if steps.isEmpty then
-    logToFile s!"  returning none (no steps)"
+    log s!"  returning none (no steps)"
     return none
 
   let definitionName := getDefinitionName infoTree
   let dag := buildDag steps position definitionName
-  logToFile s!"  buildDag returned {dag.nodes.size} nodes, initialContext={dag.initialContext.size}"
+  log s!"  buildDag returned {dag.nodes.size} nodes, initialContext={dag.initialContext.size}"
 
   return some dag
 

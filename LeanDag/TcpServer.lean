@@ -274,25 +274,25 @@ def ensureTuiServer (fileUri : Option String := none) : IO (Option TcpServer) :=
   match ← tuiServerRef.get with
   | some srv => return some srv
   | none =>
-    logToFile "ensureTuiServer: starting TCP server lazily"
+    log "ensureTuiServer: starting TCP server lazily"
     try
       let (minPort, maxPort) ← getPortRange
       let fileDesc := fileUri.getD "unknown file"
-      logToFile s!"Looking for available port in range {minPort}-{maxPort} for {fileDesc}"
+      log s!"Looking for available port in range {minPort}-{maxPort} for {fileDesc}"
       match ← TcpServer.createWithAvailablePort minPort maxPort .library fileUri with
       | some srv =>
-        logToFile s!"TCP server created on port {srv.port}"
+        log s!"TCP server created on port {srv.port}"
         srv.start
         tuiServerRef.set (some srv)
-        logToFile s!"TCP server started on port {srv.port} for {fileDesc}"
+        log s!"TCP server started on port {srv.port} for {fileDesc}"
         IO.eprintln s!"[LeanDag] TCP server started on port {srv.port} for {fileDesc}"
         return some srv
       | none =>
-        logToFile s!"No available port in range {minPort}-{maxPort}"
+        log s!"No available port in range {minPort}-{maxPort}"
         IO.eprintln s!"[LeanDag] No available port in range {minPort}-{maxPort}"
         return none
     catch e =>
-      logToFile s!"Failed to start TCP server: {e}"
+      log s!"Failed to start TCP server: {e}"
       IO.eprintln s!"[LeanDag] Failed to start TCP server: {e}"
       return none
 

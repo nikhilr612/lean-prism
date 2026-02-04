@@ -16,15 +16,25 @@ initialize logToStderrRef : IO.Ref Bool ← IO.mkRef false
 def enableStderrLogging : IO Unit :=
   logToStderrRef.set true
 
-/-- Log a message with monotonic timestamp. -/
-def logToFile (msg : String) : IO Unit := do
+/-- Format milliseconds as HH:MM:SS.mmm (elapsed time since process start). -/
+def formatElapsedTime (ms : Nat) : String :=
+  let hours := ms / 3600000
+  let minutes := (ms % 3600000) / 60000
+  let seconds := (ms % 60000) / 1000
+  let millis := ms % 1000
+  let pad2 (n : Nat) := if n < 10 then s!"0{n}" else toString n
+  let pad3 (n : Nat) := if n < 10 then s!"00{n}" else if n < 100 then s!"0{n}" else toString n
+  s!"{pad2 hours}:{pad2 minutes}:{pad2 seconds}.{pad3 millis}"
+
+/-- Log a message with human-readable elapsed timestamp. -/
+def log (msg : String) : IO Unit := do
   let toStderr ← logToStderrRef.get
   if toStderr then
-    IO.eprintln s!"[log] {msg}"
+    IO.eprintln msg
   else
     let path ← logPathRef.get
     let ms ← IO.monoMsNow
     let h ← IO.FS.Handle.mk path .append
-    h.putStr s!"[{ms}ms] {msg}\n"
+    h.putStr s!"[{formatElapsedTime ms}] {msg}\n"
 
 end LeanDag

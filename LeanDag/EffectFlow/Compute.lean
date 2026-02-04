@@ -98,12 +98,12 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
             bestLine := lspPos.line
     bestNode.map (·.id)
 
-  logToFile s!"[EffectFlow] --- currentNodeId selection ---"
-  logToFile s!"[EffectFlow]   Cursor at line {cursorPosition.line + 1}"
-  logToFile s!"[EffectFlow]   Selected currentNodeId: {currentNodeId.map toString |>.getD "none"}"
+  log s!"[EffectFlow] --- currentNodeId selection ---"
+  log s!"[EffectFlow]   Cursor at line {cursorPosition.line + 1}"
+  log s!"[EffectFlow]   Selected currentNodeId: {currentNodeId.map toString |>.getD "none"}"
   if let some nodeId := currentNodeId then
     if let some node := nodes.find? (·.id == nodeId) then
-      logToFile s!"[EffectFlow]   Selected node kind: {node.kind}"
+      log s!"[EffectFlow]   Selected node kind: {node.kind}"
 
   return {
     displayStyle := .effectflow
@@ -159,20 +159,20 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
     analyze term.termInfo.expr lctx allPositions
 
   -- DEBUG: Log position assignment results
-  logToFile s!"[EffectFlow] ========================================="
-  logToFile s!"[EffectFlow] === Position Debug ==="
-  logToFile s!"[EffectFlow] InfoTree positions: {allPositions.size}, Nodes created: {nodes.size}"
+  log s!"[EffectFlow] ========================================="
+  log s!"[EffectFlow] === Position Debug ==="
+  log s!"[EffectFlow] InfoTree positions: {allPositions.size}, Nodes created: {nodes.size}"
 
-  logToFile s!"[EffectFlow] --- InfoTree positions (sorted by line) ---"
+  log s!"[EffectFlow] --- InfoTree positions (sorted by line) ---"
   for (expr, byteOffset) in allPositions do
     let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
     let headName := match expr.getAppFn with
       | .const n _ => toString n
       | .fvar id => s!"fvar:{id.name}"
       | other => s!"other:{other.ctorName}"
-    logToFile s!"[EffectFlow]   byte {byteOffset} (line {lspPos.line + 1}): {headName}"
+    log s!"[EffectFlow]   byte {byteOffset} (line {lspPos.line + 1}): {headName}"
 
-  logToFile s!"[EffectFlow] --- Node position results ---"
+  log s!"[EffectFlow] --- Node position results ---"
   let nodesWithPos := nodes.filter (·.position.isSome)
   let nodesWithoutPos := nodes.filter (·.position.isNone)
   for node in nodes do
@@ -181,14 +181,14 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
         let lspPos := text.utf8PosToLspPos ⟨p⟩
         s!"line {lspPos.line + 1} (byte {p})"
       | none => "NONE"
-    logToFile s!"[EffectFlow]   Node {node.id} ({node.kind}): pos={posStr}"
+    log s!"[EffectFlow]   Node {node.id} ({node.kind}): pos={posStr}"
 
-  logToFile s!"[EffectFlow] --- Summary ---"
-  logToFile s!"[EffectFlow]   Nodes with positions: {nodesWithPos.size}/{nodes.size}"
+  log s!"[EffectFlow] --- Summary ---"
+  log s!"[EffectFlow]   Nodes with positions: {nodesWithPos.size}/{nodes.size}"
   if nodesWithoutPos.size > 0 then
-    logToFile s!"[EffectFlow]   MISSING positions for: {nodesWithoutPos.map (fun n => s!"{n.id}({n.kind})") |> Array.toList |> String.intercalate ", "}"
-  logToFile s!"[EffectFlow] Cursor: line {position.line + 1}"
-  logToFile s!"[EffectFlow] ========================================="
+    log s!"[EffectFlow]   MISSING positions for: {nodesWithoutPos.map (fun n => s!"{n.id}({n.kind})") |> Array.toList |> String.intercalate ", "}"
+  log s!"[EffectFlow] Cursor: line {position.line + 1}"
+  log s!"[EffectFlow] ========================================="
 
   if nodes.isEmpty then
     return none
