@@ -213,7 +213,13 @@ def rebroadcastProofDag : RequestM (RequestTask Unit) := do
     let dag ← computeDagForKind kind snap position
     broadcastDag srv uri position dag kind
 
-/-- Compute and broadcast proof DAG when hover request is received. -/
+/-- Compute and broadcast proof DAG when hover request is received.
+
+Note: We emit `FileFocused` here because Lean's server architecture doesn't support
+custom notification handlers (they're hardcoded in FileWorker.lean). Some editors
+send `textDocument/didFocus` when switching tabs, but we can't register a handler
+for it. Instead, we emit `FileFocused` on every hover request, which effectively
+signals file focus whenever the user interacts with a file. -/
 def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask Unit) := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
@@ -226,6 +232,7 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   -- Broadcast file focus notification (allows TUI to immediately switch files)
+  -- This is emitted on every hover since we can't hook into textDocument/didFocus
   srv.broadcast (.fileFocused (uri := uri) (focused := true))
 
   -- Broadcast cursor position immediately

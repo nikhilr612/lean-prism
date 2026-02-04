@@ -1,5 +1,6 @@
 import Lean
 import LeanDag.DataFlow.RuleRegistry
+import LeanDag.NameUtils
 
 /-!
 # Built-in Decomposition Rules
@@ -60,6 +61,15 @@ def isMatchExpr (e : Expr) : Bool :=
     match name with
     | .str _ s => s == "casesOn" || s == "recOn"
     | _ => false
+  | _ => false
+
+/-- Check if lambda is elaboration-generated (wraps a match with synthetic name).
+    Pattern-match syntax elaborates to `fun x_n => match x_n with ...`.
+    This lambda is not user-written and should be skipped. -/
+def isElaborationLambda (e : Expr) : Bool :=
+  match e with
+  | .lam name _ body _ =>
+    name.toString.isSyntheticParamName && isMatchExpr (unwrapMdata body)
   | _ => false
 
 /-- Get the scrutinee from a match expression. -/
@@ -136,12 +146,13 @@ def letRule : Rule where
       return some { nodes, children := some #[body] }
     | _ => return none
 
-/-- Rule for lambda abstractions: `fun x => body` -/
+/-- Rule for lambda abstractions: `fun x => body`
+    Skips elaboration-generated lambdas that wrap match expressions. -/
 def lambdaRule : Rule where
   name := `LeanDag.DataFlow.TermPatterns.lambda
   priority := 100
   primaryKind := .lambda `x  -- Placeholder name, actual name comes from decompose
-  appliesTo e := e.isLambda
+  appliesTo e := e.isLambda && !isElaborationLambda e
   decompose e _ := do
     match e with
     | .lam name _ body _ =>

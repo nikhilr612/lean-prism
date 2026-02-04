@@ -522,11 +522,15 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
     let currentNodeId := nodesIndexed.findSome? fun (gn, idx) =>
       if gn.position.line <= position.line then some idx else none
 
-    -- Get initial bindings: function parameters from the first node
-    let initialContext := match intermediateNodes[0]? with
-      | some firstNode =>
-        (firstNode.bindings.map (·.binding)).toArray.filter fun b => b.bindingKind == .funParam
-      | none => #[]
+    -- Get initial bindings: function parameters from all nodes (they share the outer context)
+    -- Use the union of funParam bindings across all nodes to ensure we capture outer parameters
+    let allFunParams := intermediateNodes.foldl (init := #[]) fun acc node =>
+      let nodeParams := (node.bindings.map (·.binding)).toArray.filter fun b =>
+        b.bindingKind == .funParam
+      -- Add new params (by id) that aren't already in acc
+      nodeParams.foldl (init := acc) fun acc' param =>
+        if acc'.any fun p => p.id == param.id then acc' else acc'.push param
+    let initialContext := allFunParams
 
     -- Get definition type from first step's expected type
     let definitionType := dedupedSteps[0]?.bind (·.expectedType) |>.map AnnotatedTextTree.plain

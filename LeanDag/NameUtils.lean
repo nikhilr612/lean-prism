@@ -14,6 +14,10 @@ def String.isHygienic (s : String) : Bool :=
 def String.isUserVisible (s : String) : Bool :=
   !s.isEmpty && s != "[anonymous]" && !s.isHygienic
 
+/-- Check if a name follows the elaborator's synthetic parameter naming pattern (x_N or a_N). -/
+def String.isSyntheticParamName (s : String) : Bool :=
+  (s.startsWith "x_" || s.startsWith "a_") && (s.drop 2).all Char.isDigit
+
 def String.filterName (s : String) : String :=
   if s.isUserVisible then s else ""
 
