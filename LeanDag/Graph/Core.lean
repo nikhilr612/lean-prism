@@ -37,6 +37,7 @@ def controlFlow := "control_flow"
 def effectFlow := "effect_flow"
 def errorPropagation := "error_propagation"
 def earlyReturn := "early_return"
+def continuation := "continuation"
 end EdgeKind
 
 /-! ## EffectFlow Metadata Key Constants -/

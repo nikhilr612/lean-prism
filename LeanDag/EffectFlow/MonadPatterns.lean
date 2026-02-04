@@ -218,7 +218,7 @@ def monadBindRule : EffectRule where
       stateEffect := .none  -- Bind itself doesn't have a direct state effect
       children := #[
         (ma, dataFlow, none),
-        (f, dataFlow, bindingLabel)
+        (f, continuation, bindingLabel)  -- Use continuation edge for the "what happens next"
       ]
       displayExpr := some ma  -- Show just ma, not the whole bind
       forwardOutput := some ma  -- Forward: what ma produces
