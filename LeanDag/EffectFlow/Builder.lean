@@ -79,7 +79,9 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
     ("forwardOutput", Json.str node.forwardOutput),
     ("givenBack", Json.str node.givenBack),
     ("forwardDesc", Json.str node.forwardDesc),
-    ("backwardDesc", Json.str node.backwardDesc)
+    ("backwardDesc", Json.str node.backwardDesc),
+    -- Whether this node came from unfolding a function definition
+    ("fromUnfolding", Json.bool node.fromUnfolding)
   ]
   let extraMetadata := node.extraMetadata.map fun (k, v) => (k, Json.str v)
   let metadata := Json.mkObj (baseMetadata ++ extraMetadata)
