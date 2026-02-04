@@ -225,6 +225,9 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
   -- Ensure TCP server is running and get reference
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
+  -- Broadcast file focus notification (allows TUI to immediately switch files)
+  srv.broadcast (.fileFocused (uri := uri) (focused := true))
+
   -- Broadcast cursor position immediately
   let cursorInfo : EditorCursorPosition := { uri, position, method := "hover" }
   srv.broadcast (.cursor (uri := cursorInfo.uri) (position := cursorInfo.position) (method := cursorInfo.method))
@@ -264,25 +267,6 @@ builtin_initialize
     fun _ prevTask => do
       let _ ← rebroadcastProofDag
       return prevTask
-
-/-! ## FileFocused Event
-
-Broadcast FileFocused message when the editor focuses a file (via textDocument/didOpen).
-This allows the TUI to immediately switch to the focused file.
--/
-
-/-- Broadcast FileFocused message when a file is opened/focused. -/
-def broadcastFileFocused (params : Lsp.DidOpenTextDocumentParams) : RequestM Unit := do
-  let uri := params.textDocument.uri
-  let some srv ← ensureTuiServer (some (toString uri)) | return
-  logToFile s!"Broadcasting FileFocused: uri={uri} focused=true"
-  srv.broadcast (.fileFocused (uri := uri) (focused := true))
-
-builtin_initialize
-  Lean.Server.chainLspNotificationHandler "textDocument/didOpen"
-    Lsp.DidOpenTextDocumentParams
-    fun params => do
-      broadcastFileFocused params
 
 /-- Entry point for running as a watchdog process (standalone binary mode). -/
 def watchdogMain (args : List String) : IO UInt32 :=
