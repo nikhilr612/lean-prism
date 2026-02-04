@@ -32,7 +32,7 @@ namespace LeanDag.DataFlow
 /-! ## Global Rule Registry -/
 
 /-- Global registry of decomposition rules, stored sorted by priority (highest first). -/
-builtin_initialize rulesRef : IO.Ref (Array Rule) ← IO.mkRef #[]
+initialize rulesRef : IO.Ref (Array Rule) ← IO.mkRef #[]
 
 /-- Insert a rule maintaining priority order (highest first). -/
 def insertSorted (rules : Array Rule) (rule : Rule) : Array Rule :=

@@ -15,7 +15,7 @@ namespace LeanDag
 abbrev NavigateHandler := String → LineCharacterPosition → IO Unit
 
 /-- Global reference to the navigate handler (set by LspServer). -/
-builtin_initialize navigateHandlerRef : IO.Ref (Option NavigateHandler) ← IO.mkRef none
+initialize navigateHandlerRef : IO.Ref (Option NavigateHandler) ← IO.mkRef none
 
 /-- Set the navigate handler. Called from LspServer after capturing serverRequestEmitter. -/
 def setNavigateHandler (handler : NavigateHandler) : IO Unit :=
@@ -266,7 +266,7 @@ end TcpServer
 /-! ## Global Server Management -/
 
 /-- Global reference to the TUI TCP server (if started). -/
-builtin_initialize tuiServerRef : IO.Ref (Option TcpServer) ← IO.mkRef none
+initialize tuiServerRef : IO.Ref (Option TcpServer) ← IO.mkRef none
 
 /-- Lazily start the TCP server on first use. Returns the server if available.
     The fileUri parameter is used to identify which file this worker is handling. -/

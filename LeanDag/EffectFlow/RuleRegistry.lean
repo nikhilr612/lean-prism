@@ -31,7 +31,7 @@ namespace LeanDag.EffectFlow
 /-! ## Global Rule Registry -/
 
 /-- Global registry of effect rules, stored sorted by priority (highest first). -/
-builtin_initialize rulesRef : IO.Ref (Array EffectRule) ← IO.mkRef #[]
+initialize rulesRef : IO.Ref (Array EffectRule) ← IO.mkRef #[]
 
 /-- Insert a rule maintaining priority order (highest first). -/
 def insertSorted (rules : Array EffectRule) (rule : EffectRule) : Array EffectRule :=

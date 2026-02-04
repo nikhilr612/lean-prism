@@ -5,7 +5,7 @@ namespace LeanDag
 /-! ## Logging -/
 
 /-- Cached log file path (computed once). -/
-builtin_initialize logPathRef : IO.Ref String ← do
+initialize logPathRef : IO.Ref String ← do
   let home := (← IO.getEnv "HOME").getD "/tmp"
   IO.mkRef s!"{home}/.cache/lean-dag.log"
 

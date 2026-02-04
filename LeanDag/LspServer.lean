@@ -20,7 +20,7 @@ namespace LeanDag
 /-! ## Cursor State -/
 
 /-- Cached cursor position for rebroadcasting after edits. -/
-builtin_initialize lastCursorRef : IO.Ref (Option (String × Lsp.Position)) ← IO.mkRef none
+initialize lastCursorRef : IO.Ref (Option (String × Lsp.Position)) ← IO.mkRef none
 
 /-! ## Server Request Emitter for Navigation -/
 
@@ -28,7 +28,7 @@ builtin_initialize lastCursorRef : IO.Ref (Option (String × Lsp.Position)) ← 
 abbrev ServerRequestEmitterFn := String → Json → BaseIO (ServerTask (ServerRequestResponse Json))
 
 /-- Global reference to the server request emitter (captured from RequestM context). -/
-builtin_initialize serverRequestEmitterRef : IO.Ref (Option ServerRequestEmitterFn) ← IO.mkRef none
+initialize serverRequestEmitterRef : IO.Ref (Option ServerRequestEmitterFn) ← IO.mkRef none
 
 /-- ShowDocumentParams for window/showDocument request. -/
 structure ShowDocumentParams where
