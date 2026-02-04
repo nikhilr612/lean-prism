@@ -20,6 +20,7 @@ namespace LeanDag.Graph
 
 namespace EffectKind
 def effectBind := "effectBind"
+def effectBranch := "effectBranch"
 def stateRead := "stateRead"
 def stateWrite := "stateWrite"
 def stateModify := "stateModify"

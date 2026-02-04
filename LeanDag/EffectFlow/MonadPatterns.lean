@@ -108,6 +108,19 @@ def isPure (e : Expr) : Bool :=
     name.toString.endsWith ".pure"
   | _ => false
 
+/-- Check if expression is an if-then-else operation. -/
+def isIfThenElse (e : Expr) : Bool :=
+  let e := unwrapMdata e
+  let fn := e.getAppFn
+  match fn with
+  | .const name _ =>
+    name == ``ite ||
+    name == ``dite ||
+    name == ``cond ||
+    name.toString.endsWith ".ite" ||
+    name.toString.endsWith ".dite"
+  | _ => false
+
 /-! ## Built-in Rules
 
 These rules implement Aeneas-style forward/backward decomposition:
@@ -305,11 +318,41 @@ def pureRule : EffectRule where
       backwardDesc := "identity"   -- No effect
     }
 
+/-- Rule for if-then-else: `if cond then thenBranch else elseBranch`
+
+    Creates control flow edges to both branches so they get analyzed.
+-/
+def ifThenElseRule : EffectRule where
+  name := `LeanDag.EffectFlow.MonadPatterns.ifThenElse
+  priority := 95  -- Higher than bind (90) but lower than state ops (100)
+  appliesTo := isIfThenElse
+  analyze e _ := do
+    let e := unwrapMdata e
+    let args := e.getAppArgs
+    -- ite/dite args: [α, (Decidable), cond, thenBranch, elseBranch]
+    -- or for dite: [α, cond, thenBranch, elseBranch] with different structure
+    if args.size < 3 then return none
+
+    -- Find the then and else branches (last two args)
+    let thenBranch := args[args.size - 2]!
+    let elseBranch := args[args.size - 1]!
+
+    return some {
+      kind := effectBranch
+      stateEffect := .none
+      children := #[
+        (thenBranch, controlFlow, some "then"),
+        (elseBranch, controlFlow, some "else")
+      ]
+      forwardDesc := "if cond then ... else ..."
+      backwardDesc := ""
+    }
+
 /-! ## Rule Registration -/
 
 /-- Register all built-in effect rules at module load time. -/
 initialize do
-  for rule in #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, throwRule, catchRule, pureRule] do
+  for rule in #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, ifThenElseRule, throwRule, catchRule, pureRule] do
     registerRule rule
 
 end LeanDag.EffectFlow.MonadPatterns
