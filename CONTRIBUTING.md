@@ -1,0 +1,20 @@
+# Development Guide
+
+An info view is a [proof assistant](https://en.wikipedia.org/wiki/Proof_assistant)-specific user interface that helps mathematicians / developers while writing proofs. The official [Lean Info-View source](https://github.com/leanprover/vscode-lean4/tree/master/lean4-infoview) does not provide much more than a list of open goals and premises.
+
+This project goes *a bit further* and exposes an additional TCP port. This bi-directional TCP server connection exposes data about the proof / program state that can be used to **visualize your code**.
+
+## How Does It Work?
+
+All the logic is build around a custom RPC server method. Lean allows users to specify user-space RPC server methods with an attribute.
+
+The TCP server is initialized lazily upon the first user interaction with the Lean LSP.
+
+## Developing front-ends
+
+To be able to build a front-end on top of library, you need to connect with the TCP port used use the RPC-JSON protocol to speak with it.
+
+The format of the RPC-JSON sent out by this RPC server method is documented in [`protocol-schema.json`](./protocol-schema.json).
+The JSON schema file in this repo can be used for automatic code-generation of safe APIs (in Rust, JavaScript, or other languages that support this). See for example [`typify`](https://docs.rs/typify/latest/typify/).
+
+**Important**: specify the hash of this repository to make sure you are affected by schema updates.
