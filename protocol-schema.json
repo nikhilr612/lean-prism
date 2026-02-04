@@ -545,6 +545,31 @@
             "position"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Sent when the editor focuses a file (e.g., via textDocument/didOpen or tab switch). Allows the TUI to immediately follow file switches without waiting for cursor movement.",
+          "x-field-order": ["type", "uri", "focused"],
+          "properties": {
+            "type": {
+              "const": "FileFocused"
+            },
+            "uri": {
+              "type": "string",
+              "format": "uri",
+              "description": "The URI of the file that gained or lost focus."
+            },
+            "focused": {
+              "type": "boolean",
+              "description": "True if the file gained focus, false if it lost focus."
+            }
+          },
+          "required": [
+            "type",
+            "uri",
+            "focused"
+          ],
+          "additionalProperties": false
         }
       ],
       "description": "Messages sent from the lean-dag server to the lean-tui client. Each message is a single JSON object terminated by a newline."

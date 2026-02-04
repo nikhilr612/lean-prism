@@ -265,6 +265,25 @@ builtin_initialize
       let _ ← rebroadcastProofDag
       return prevTask
 
+/-! ## FileFocused Event
+
+Broadcast FileFocused message when the editor focuses a file (via textDocument/didOpen).
+This allows the TUI to immediately switch to the focused file.
+-/
+
+/-- Broadcast FileFocused message when a file is opened/focused. -/
+def broadcastFileFocused (params : Lsp.DidOpenTextDocumentParams) : RequestM Unit := do
+  let uri := params.textDocument.uri
+  let some srv ← ensureTuiServer (some (toString uri)) | return
+  logToFile s!"Broadcasting FileFocused: uri={uri} focused=true"
+  srv.broadcast (.fileFocused (uri := uri) (focused := true))
+
+builtin_initialize
+  Lean.Server.chainLspNotificationHandler "textDocument/didOpen"
+    Lsp.DidOpenTextDocumentParams
+    fun params => do
+      broadcastFileFocused params
+
 /-- Entry point for running as a watchdog process (standalone binary mode). -/
 def watchdogMain (args : List String) : IO UInt32 :=
   Lean.Server.Watchdog.watchdogMain args
