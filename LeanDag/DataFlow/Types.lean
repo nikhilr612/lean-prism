@@ -33,8 +33,6 @@ inductive NodeKind where
   | matchScrutinee
   /-- Final expression (leaf node) -/
   | result
-  /-- Function application: `f x y ...` -/
-  | application (name : Name)
   deriving Inhabited, BEq, Repr
 
 /-- Convert NodeKind to a display string. -/
@@ -46,7 +44,6 @@ def NodeKind.toString : NodeKind → String
   | .conditionPart i => s!"condition[{i}]"
   | .matchScrutinee => "match"
   | .result => "result"
-  | .application name => s!"apply {name}"
 
 instance : ToString NodeKind := ⟨NodeKind.toString⟩
 

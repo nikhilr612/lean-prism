@@ -121,22 +121,6 @@ def extractBoolCondition (cond : Expr) : Expr :=
     else cond
   | _ => cond
 
-/-- Check if expression is a meaningful function application.
-    Excludes applications already handled by other rules. -/
-def isMeaningfulApp (e : Expr) : Bool :=
-  match unwrapMdata e with
-  | .app _ _ =>
-    let fn := e.getAppFn
-    match fn with
-    | .const name _ =>
-      !name.isAnonymous &&
-      !isIfThenElse e &&
-      !isMatchExpr e &&
-      !isConjunction e
-    | .fvar _ => true
-    | _ => false
-  | _ => false
-
 /-! ## Built-in Rules -/
 
 /-- Rule for let bindings: `let x := v; body` -/
@@ -231,30 +215,11 @@ def matchRule : Rule where
 
     return some { nodes, children := some arms }
 
-/-- Rule for meaningful function applications.
-    Lowest priority - only matches if no more specific rule applies. -/
-def applicationRule : Rule where
-  name := `LeanDag.DataFlow.TermPatterns.application
-  priority := 70
-  primaryKind := .application `_
-  appliesTo := isMeaningfulApp
-  decompose e _ := do
-    let e := unwrapMdata e
-    let args := e.getAppArgs
-    let fn := e.getAppFn
-    let name := match fn with
-      | .const n _ => n
-      | .fvar fvarId => fvarId.name
-      | _ => `unknown
-    let valueArgs := args.filter fun arg => !arg.isSort && !arg.isMVar
-    let node : ProtoNode := { kind := .application name, expr := e }
-    return some { nodes := #[node], children := some valueArgs }
-
 /-! ## Rule Registration -/
 
 /-- Register all built-in decomposition rules at module load time. -/
 initialize do
-  for rule in #[letRule, lambdaRule, ifThenElseRule, conjunctionRule, matchRule, applicationRule] do
+  for rule in #[letRule, lambdaRule, ifThenElseRule, conjunctionRule, matchRule] do
     registerRule rule
 
 end LeanDag.DataFlow.TermPatterns

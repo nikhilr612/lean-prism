@@ -61,7 +61,6 @@ def condition := "condition"
 def conditionPart := "conditionPart"
 def matchScrutinee := "matchScrutinee"
 def result := "result"
-def application := "application"
 end DataFlowKind
 
 /-! ## Proof Node Kind Constants -/

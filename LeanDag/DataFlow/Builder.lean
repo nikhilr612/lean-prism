@@ -13,7 +13,7 @@ open LeanDag (logToFile getDefinitionName)
 open LeanDag.Graph.DataFlowKind
 open LeanDag.DataFlow (unwrapMdata)
 open LeanDag.DataFlow.TermPatterns (isIfThenElse getIfThenElseBranches
-  isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition isMeaningfulApp)
+  isMatchExpr getMatchScrutinee isConjunction getConjunctionParts flattenConjunction extractBoolCondition)
 
 namespace LeanDag.DataFlow.Builder
 
@@ -40,7 +40,6 @@ inductive NodeKind
   | elseBranch    -- else branch of if-then-else
   | matchExpr     -- match e with ...
   | matchArm      -- | pattern => body
-  | application   -- function application
   | other         -- fallback
   deriving Inhabited, BEq
 
@@ -155,7 +154,6 @@ def convertNodeKind : LeanDag.DataFlow.NodeKind → NodeKind
   | .condition => .ifCondition
   | .conditionPart _ => .conditionPart
   | .matchScrutinee => .matchExpr
-  | .application _ => .application
   | .result => .other
 
 /-- Get the node kind for an expression using pattern detection.
@@ -165,7 +163,6 @@ def getNodeKind (e : Expr) : NodeKind :=
   else if e.isLambda then .lambda
   else if TermPatterns.isIfThenElse e then .ifCondition
   else if TermPatterns.isMatchExpr e then .matchExpr
-  else if TermPatterns.isMeaningfulApp e then .application
   else .other
 
 /-- Collect TermInfo nodes from InfoTree using foldInfo. -/
@@ -349,7 +346,6 @@ def nodeKindToString : NodeKind → String
   | .elseBranch => branch
   | .matchExpr => matchScrutinee
   | .matchArm => branch
-  | .application => application
   | .other => result
 
 /-- Convert bindings to JSON for metadata. -/

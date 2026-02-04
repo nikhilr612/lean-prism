@@ -274,7 +274,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "Edge kind (interpretation depends on display style). For effectflow: 'data_flow', 'control_flow', 'effect_flow', 'error_propagation', 'early_return'."
+          "description": "Edge kind whose interpretation depends on display style."
         },
         "attributes": {
           "type": "object",
@@ -302,7 +302,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "Node kind (interpretation depends on display style). For proof: 'tactic'. For dataflow: 'binding', 'lambda', 'branch', 'condition', 'conditionPart', 'matchScrutinee', 'result', 'application'. For effectflow: 'stateRead', 'stateWrite', 'effectBind', 'effectThrow', 'effectCatch', 'effectReturn', 'pure'."
+          "description": "Node kind whose interpretation depends on display style."
         },
         "position": {
           "$ref": "#/$defs/LineCharacterPosition",
@@ -331,7 +331,7 @@
           "type": "object",
           "additionalProperties": true,
           "default": {},
-          "description": "Display-style-specific data. For proof: proof_state_before, proof_state_after, hypothesis_dependencies. For dataflow: bindings_before, bindings_after, expected_type. For effectflow: forward, backward, monad_stack."
+          "description": "Display-style-specific data."
         }
       },
       "required": ["id", "content", "position"],
@@ -393,7 +393,7 @@
           "type": "object",
           "additionalProperties": true,
           "default": {},
-          "description": "DAG-level metadata. For effectflow: monad_stack, state_type, error_type."
+          "description": "DAG-level metadata."
         }
       },
       "required": ["display_style", "nodes"],
