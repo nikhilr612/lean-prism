@@ -1,41 +1,33 @@
 import Lean
 import LeanDag.Protocol
+import LeanDag.Graph
+import LeanDag.NameUtils
 
 /-!
-# Data Flow Decomposition Core Types
+# Data Flow Decomposition Types
 
-This module defines the core types for the extensible data flow decomposition framework,
-inspired by semantic tableaux rules for logical connectives.
-
+Core types for the extensible data flow decomposition framework.
 Each expression form (let, lambda, if, match, etc.) has a decomposition rule that
 extracts data flow structure from the expression.
 -/
 
-open Lean
+open Lean Elab Server
 
 namespace LeanDag.DataFlow
 
 /-! ## Node Types -/
 
-/-- Kind of node in the data flow graph. -/
+/-- Kind of node in the data flow graph (from decomposition rules). -/
 inductive NodeKind where
-  /-- Let binding: `let x := v; body` -/
   | binding (name : Name)
-  /-- Lambda abstraction: `fun x => body` -/
   | lambda (name : Name)
-  /-- Branch in control flow (then/else/match arm) -/
   | branch (label : String)
-  /-- Condition being tested -/
   | condition
-  /-- Part of a compound condition (e.g., left side of &&) -/
   | conditionPart (index : Nat)
-  /-- Match scrutinee -/
   | matchScrutinee
-  /-- Final expression (leaf node) -/
   | result
   deriving Inhabited, BEq, Repr
 
-/-- Convert NodeKind to a display string. -/
 def NodeKind.toString : NodeKind → String
   | .binding name => s!"let {name}"
   | .lambda name => s!"fun {name}"
@@ -47,64 +39,98 @@ def NodeKind.toString : NodeKind → String
 
 instance : ToString NodeKind := ⟨NodeKind.toString⟩
 
-/-! ## Decomposition Result -/
+/-- Kind of node in the functional DAG (for graph construction). -/
+inductive BuilderNodeKind where
+  | letBinding
+  | lambda
+  | conditionPart
+  | ifCondition
+  | thenBranch
+  | elseBranch
+  | matchExpr
+  | matchArm
+  | other
+  deriving Inhabited, BEq
+
+def BuilderNodeKind.toGraphKind : BuilderNodeKind → String
+  | .letBinding => LeanDag.Graph.DataFlowKind.binding
+  | .lambda => LeanDag.Graph.DataFlowKind.lambda
+  | .conditionPart => LeanDag.Graph.DataFlowKind.conditionPart
+  | .ifCondition => LeanDag.Graph.DataFlowKind.condition
+  | .thenBranch | .elseBranch | .matchArm => LeanDag.Graph.DataFlowKind.branch
+  | .matchExpr => LeanDag.Graph.DataFlowKind.matchScrutinee
+  | .other => LeanDag.Graph.DataFlowKind.result
+
+def BuilderNodeKind.affectsParentStack : BuilderNodeKind → Bool
+  | .conditionPart | .ifCondition | .thenBranch | .elseBranch | .matchArm => false
+  | _ => true
+
+/-! ## Decomposition Types -/
 
 /-- A node produced by decomposition, before ID assignment. -/
 structure ProtoNode where
-  /-- Kind of this node -/
   kind : NodeKind
-  /-- The expression at this node -/
   expr : Expr
-  /-- Source position as byte offset (if available) -/
   position : Option Nat := none
   deriving Inhabited
 
-/-- Result of decomposing an expression.
-
-A decomposition rule returns:
-- `nodes`: The nodes extracted from this expression
-- `children`: Optional explicit child expressions to recurse into.
-  If `none`, the framework uses default children based on expression structure.
-- `displayExpr`: Optional expression for label display (with children elided).
--/
+/-- Result of decomposing an expression. -/
 structure DecomposeResult where
-  /-- Nodes produced by this decomposition -/
   nodes : Array ProtoNode
-  /-- Child expressions to recursively process.
-      `none` means use default children for this expression type. -/
   children : Option (Array Expr) := none
-  /-- Optional expression for label display (children can be elided).
-      If `none`, the full expression is pretty-printed. -/
   displayExpr : Option Expr := none
   deriving Inhabited
 
-/-- Empty decomposition result (rule doesn't apply). -/
-def DecomposeResult.empty : DecomposeResult :=
-  { nodes := #[], children := none }
+/-! ## Builder Types -/
 
-/-- Single node with default children. -/
-def DecomposeResult.single (kind : NodeKind) (expr : Expr) (pos : Option Nat := none) : DecomposeResult :=
-  { nodes := #[{ kind, expr, position := pos }], children := none }
+/-- A parsed binding from LocalContext. -/
+structure ParsedBinding where
+  binding : LocalBinding
+  fvarId : FVarId
+  deriving Inhabited
 
-/-- Single node with explicit children. -/
-def DecomposeResult.withChildren (kind : NodeKind) (expr : Expr) (children : Array Expr) (pos : Option Nat := none) : DecomposeResult :=
-  { nodes := #[{ kind, expr, position := pos }], children := some children }
+instance : BEq ParsedBinding where
+  beq b1 b2 := b1.fvarId == b2.fvarId
 
-/-- Single node with explicit children and display expression. -/
-def DecomposeResult.withDisplay (kind : NodeKind) (expr : Expr) (children : Array Expr) (displayExpr : Expr) (pos : Option Nat := none) : DecomposeResult :=
-  { nodes := #[{ kind, expr, position := pos }], children := some children, displayExpr := some displayExpr }
+/-- A parsed term step from TermInfo. -/
+structure ParsedTermStep where
+  expression : String
+  bindings : List ParsedBinding
+  expectedType : Option String
+  isBinder : Bool
+  position : Lsp.Position
+  depth : Nat
+  nodeKind : BuilderNodeKind := .other
+  branchLabel : Option String := none
+  isComplete : Bool := true
+  deriving Inhabited
+
+/-- Intermediate node during DAG construction. -/
+structure IntermediateNode where
+  nodeKind : BuilderNodeKind
+  expression : String
+  bindings : List ParsedBinding
+  parentBindings : List ParsedBinding
+  expectedType : Option String
+  position : Lsp.Position
+  depth : Nat
+  parentId : Option Nat
+  isComplete : Bool
+  branchLabel : Option String
+  deriving Inhabited
+
+/-- Context for parsing term information. -/
+structure TermParserContext where
+  binderCache : Std.HashMap FVarId Lsp.Position
+  fileUri : String
+  text : FileMap
 
 /-! ## Expression Utilities -/
 
-/-- Unwrap mdata wrappers from an expression. -/
 def unwrapMdata : Expr → Expr
   | .mdata _ inner => unwrapMdata inner
   | e => e
 
-/-! ## Default Children Extraction -/
-
-/-- Get default child expressions for automatic recursion.
-    This defines what subexpressions are visited when a rule doesn't specify explicit children. -/
 def getDefaultChildren (e : Expr) : Array Expr :=
   match e with
   | .app fn arg => #[fn, arg]
@@ -114,5 +140,88 @@ def getDefaultChildren (e : Expr) : Array Expr :=
   | .mdata _ inner => #[inner]
   | .proj _ _ struct => #[struct]
   | _ => #[]
+
+partial def hasSorry : Expr → Bool
+  | .const ``sorryAx _ => true
+  | .app fn arg => hasSorry fn || hasSorry arg
+  | .lam _ ty body _ => hasSorry ty || hasSorry body
+  | .forallE _ ty body _ => hasSorry ty || hasSorry body
+  | .letE _ ty val body _ => hasSorry ty || hasSorry val || hasSorry body
+  | .mdata _ inner => hasSorry inner
+  | .proj _ _ struct => hasSorry struct
+  | _ => false
+
+def isCompleteExpr (e : Expr) : Bool := !hasSorry e
+
+/-! ## Binder Utilities -/
+
+def buildBinderCache (infoTree : InfoTree) (text : FileMap) : Std.HashMap FVarId Lsp.Position :=
+  infoTree.foldInfo (init := {}) fun _ctx info cache =>
+    match info with
+    | .ofTermInfo { isBinder := true, expr := .fvar fvarId .., .. } =>
+      info.range?.map (fun r => cache.insert fvarId (text.utf8PosToLspPos r.start)) |>.getD cache
+    | _ => cache
+
+def bindingKindOf (decl : LocalDecl) : BindingKind :=
+  match decl.binderInfo with
+  | .default => if decl.value?.isSome then .letBind else .funParam
+  | _ => .funParam
+
+def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
+    (binderCache : Std.HashMap FVarId Lsp.Position) (fileUri : String) : IO ParsedBinding := do
+  let typeStr := (← ppExprWithInfos ppCtx decl.type).fmt.pretty
+  let valueStr ← decl.value?.mapM fun v => do pure (← ppExprWithInfos ppCtx v).fmt.pretty
+  let navLoc := binderCache.get? decl.fvarId |>.map fun pos =>
+    { definition := some { uri := fileUri, position := pos } : PreresolvedNavigationTargets }
+  pure {
+    fvarId := decl.fvarId
+    binding := {
+      name := decl.userName.toString.filterName
+      type := .plain typeStr
+      value := valueStr.map .plain
+      id := decl.fvarId.name.toString
+      bindingKind := bindingKindOf decl
+      isImplicit := decl.binderInfo == .implicit || decl.binderInfo == .strictImplicit
+      isInstance := decl.binderInfo == .instImplicit
+      navigationLocations := navLoc
+    }
+  }
+
+def formatBindings (ppCtx : PPContext) (lctx : LocalContext)
+    (binderCache : Std.HashMap FVarId Lsp.Position) (fileUri : String) : IO (List ParsedBinding) :=
+  lctx.foldrM (init := []) fun decl acc => do
+    if decl.isAuxDecl || decl.isImplementationDetail then return acc
+    return (← formatBinding ppCtx decl binderCache fileUri) :: acc
+
+def bindingsToJson (bindings : Array LocalBinding) : Json :=
+  .arr <| bindings.map fun b => Json.mkObj [
+    ("name", b.name), ("id", b.id), ("type", b.type.toPlainText),
+    ("binding_kind", match b.bindingKind with
+      | .letBind => "let_bind" | .funParam => "fun_param"
+      | .matchVar => "match_var" | .forVar => "for_var")
+  ]
+
+def newBindingIndices (parent child : List ParsedBinding) : Array Nat :=
+  (child.zipIdx.filterMap fun (b, i) =>
+    if parent.any (·.fvarId == b.fvarId) then none else some i).toArray
+
+/-! ## Term Mode Detection -/
+
+def isByProofTactic (tacticInfo : Elab.TacticInfo) : Bool :=
+  match tacticInfo.stx with
+  | .node _ kind _ =>
+    let kindStr := kind.toString
+    kindStr.startsWith "Lean.Parser.Tactic" || kindStr == "Lean.Parser.Command.declaration"
+  | .atom _ val => val ∈ ["trivial", "assumption", "rfl", "decide"]
+  | _ => false
+
+def isTermModeTree (infoTree : InfoTree) : Bool :=
+  let hasByProofTactic := infoTree.foldInfo (init := false) fun _ info acc =>
+    acc || match info with
+    | .ofTacticInfo ti => isByProofTactic ti
+    | _ => false
+  let hasTermInfo := infoTree.foldInfo (init := false) fun _ info acc =>
+    acc || info matches .ofTermInfo _
+  hasTermInfo && !hasByProofTactic
 
 end LeanDag.DataFlow

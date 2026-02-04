@@ -6,14 +6,14 @@ import LeanDag.Protocol
 import LeanDag.TcpServer
 import LeanDag.SemanticTableau
 import LeanDag.Logging
-import LeanDag.DataFlow.Builder
+import LeanDag.DataFlow.Compute
 import LeanDag.EffectFlow.Builder
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
 open LeanDag (getDefinitionName)
 open LeanDag.SemanticTableau.InfoTreeParser
-open LeanDag.DataFlow.Builder (computeFunctionalDag isTermModeTree)
+open LeanDag.DataFlow (computeFunctionalDag isTermModeTree)
 
 namespace LeanDag
 
