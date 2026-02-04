@@ -54,4 +54,10 @@ structure TacticProofState where
   hypotheses : Array ProofContextHypothesis := #[]
   deriving Inhabited, ToJson, FromJson
 
+/-! ## Node Kind Constants -/
+
+namespace ProofKind
+def tactic := "tactic"
+end ProofKind
+
 end LeanDag

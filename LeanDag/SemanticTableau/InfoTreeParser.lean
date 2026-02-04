@@ -2,10 +2,12 @@ import Lean
 import Lean.Meta.Basic
 import Lean.Meta.CollectMVars
 import LeanDag.Protocol
+import LeanDag.SearchExpression
 import LeanDag.SemanticTableau.Types
 import LeanDag.NameUtils
 
 open Lean Elab Server Lean.Elab
+open LeanDag.SearchExpression (BinderCache buildBinderCache)
 
 namespace LeanDag.SemanticTableau.InfoTreeParser
 
@@ -199,14 +201,8 @@ def findAssignedMVars (goalId : MVarId) (mctxAfter : MetavarContext) : MetaM (Li
   let (_, s) ← (Meta.collectMVars expr).run {}
   return s.result.toList
 
-/-! ## Binder Location Cache
 
-Build a cache of FVarId → source position once per InfoTree traversal,
-then use it for all hypothesis lookups. This avoids O(n²) tree searches.
--/
 
-/-- Cache mapping FVarId to its binder source position. -/
-abbrev BinderCache := Std.HashMap FVarId Lsp.Position
 
 /-- Mode for parsing tactics. -/
 inductive ParserMode where
@@ -219,16 +215,6 @@ structure ParserContext where
   binderCache : BinderCache
   fileUri     : String
   mode        : ParserMode := .full
-
-/-- Build binder location cache by traversing InfoTree once. -/
-def buildBinderCache (infoTree : InfoTree) (text : FileMap) : BinderCache :=
-  infoTree.foldInfo (init := {}) fun _ctx info cache =>
-    match info with
-    | .ofTermInfo { isBinder := true, expr := .fvar fvarId .., .. } =>
-      match info.range? with
-      | some range => cache.insert fvarId (text.utf8PosToLspPos range.start)
-      | none => cache
-    | _ => cache
 
 /-- Format a hypothesis directly to ProofContextHypothesis. -/
 def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (binderCache : BinderCache) (fileUri : String)

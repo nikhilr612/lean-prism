@@ -2,7 +2,7 @@ import Lean
 import Lean.Meta.Basic
 import LeanDag.Protocol
 import LeanDag.Logging
-import LeanDag.Graph
+import LeanDag.SearchExpression
 import LeanDag.NameUtils
 import LeanDag.EffectFlow.Traverse
 
@@ -13,47 +13,10 @@ Main entry point for computing effect flow DAGs from monadic Lean code.
 -/
 
 open Lean Elab Server Meta
-open LeanDag.Graph.MetaKey
+open LeanDag.SearchExpression (CollectedTerm collectTerms collectExprPositions findOutermostTerm extractFunctionParams)
 open LeanDag.EffectFlow
 
 namespace LeanDag.EffectFlow
-
-/-! ## Binding Extraction -/
-
-/-- Determine the binding kind from LocalDecl. -/
-def bindingKindFromDecl (decl : LocalDecl) : BindingKind :=
-  match decl.binderInfo with
-  | .default => if decl.value?.isSome then .letBind else .funParam
-  | .implicit | .strictImplicit => .funParam
-  | .instImplicit => .funParam
-
-/-- Format a local declaration to LocalBinding for the protocol. -/
-def formatBinding (ppCtx : PPContext) (decl : LocalDecl) (_fileUri : String)
-    : IO LocalBinding := do
-  let typeStr := (← ppExprWithInfos ppCtx decl.type).fmt.pretty
-  let valueStr ← decl.value?.mapM fun v => do pure (← ppExprWithInfos ppCtx v).fmt.pretty
-  return {
-    name := decl.userName.toString
-    type := .plain typeStr
-    value := valueStr.map AnnotatedTextTree.plain
-    id := decl.fvarId.name.toString
-    bindingKind := bindingKindFromDecl decl
-    isImplicit := decl.binderInfo == .implicit || decl.binderInfo == .strictImplicit
-    isInstance := decl.binderInfo == .instImplicit
-    navigationLocations := none
-  }
-
-/-- Extract function parameters from LocalContext. -/
-def extractInitialContext (ppCtx : PPContext) (lctx : LocalContext) (fileUri : String)
-    : IO (Array LocalBinding) := do
-  let mut bindings : Array LocalBinding := #[]
-  for decl in lctx do
-    if decl.isAuxDecl || decl.isImplementationDetail then continue
-    let binding ← formatBinding ppCtx decl fileUri
-    -- Only include function parameters (not let bindings)
-    if binding.bindingKind == .funParam then
-      bindings := bindings.push binding
-  return bindings
 
 /-! ## Node Conversion -/
 
@@ -71,8 +34,8 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
 
   let baseMetadata : List (String × Json) := [
     -- Main forward/backward for display
-    (forward, Json.str fwdStr),
-    (backward, Json.str bwdStr),
+    ("forward", Json.str fwdStr),
+    ("backward", Json.str bwdStr),
     -- Additional Aeneas-style metadata
     ("stateEffect", Json.str node.stateEffect),
     ("forwardOutput", Json.str node.forwardOutput),
@@ -156,16 +119,15 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
 
 /-! ## Main Entry Point -/
 
-/-- Check if an InfoTree contains effectful monadic code.
-    Returns true if any registered rule matches an expression. -/
+/-- Check if any rule applies to the expression. Pure version. -/
+def anyRuleApplies (rules : Array EffectRule) (e : Expr) : Bool :=
+  rules.any fun r => r.appliesTo e
+
+/-- Check if an InfoTree contains effectful monadic code. -/
 def isEffectfulTree (infoTree : InfoTree) : IO Bool := do
-  let exprs := infoTree.foldInfo (init := #[]) fun _ info acc =>
-    match info with
-    | .ofTermInfo termInfo => acc.push termInfo.expr
-    | _ => acc
-  for e in exprs do
-    if ← hasMatchingRule e then return true
-  return false
+  let rules ← getRules
+  let terms := collectTerms infoTree
+  return terms.any fun t => anyRuleApplies rules t.termInfo.expr
 
 /-- Compute effect flow DAG from a snapshot and position.
     Returns None if not effectful code or analysis fails.
@@ -176,67 +138,26 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
     : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
   let text := doc.meta.text
-  let fileUri := doc.meta.uri
+  let rules ← getRules
 
-  -- Check if this contains effectful code
-  unless ← isEffectfulTree snap.infoTree do
-    return none
-
-  -- Collect all term expressions with positions for filtering
-  let allTerms := snap.infoTree.foldInfo (init := #[]) fun ctx info acc =>
-    match info with
-    | .ofTermInfo termInfo => acc.push (ctx, termInfo, info.pos?, info.tailPos?)
-    | _ => acc
-
-  -- Filter to significant effect expressions (those matching a rule)
-  let mut candidates : Array (ContextInfo × TermInfo × Lsp.Position × Lsp.Position) := #[]
-  for (ctx, termInfo, startPos?, endPos?) in allTerms do
-    if ← hasMatchingRule termInfo.expr then
-      match startPos?, endPos? with
-      | some startPos, some endPos =>
-        let startLsp := text.utf8PosToLspPos startPos
-        let endLsp := text.utf8PosToLspPos endPos
-        -- Include expressions that start at/before cursor and end at/after cursor
-        if startLsp.line <= position.line && endLsp.line >= position.line then
-          candidates := candidates.push (ctx, termInfo, startLsp, endLsp)
-      | some startPos, none =>
-        let startLsp := text.utf8PosToLspPos startPos
-        if startLsp.line <= position.line then
-          candidates := candidates.push (ctx, termInfo, startLsp, startLsp)
-      | _, _ => pure ()
-
-  -- Sort by start position (ascending) to get outermost first
-  let sorted := candidates.insertionSort fun (_, _, s1, _) (_, _, s2, _) =>
-    s1.line < s2.line || (s1.line == s2.line && s1.character < s2.character)
-
-  -- Take the first (outermost) candidate
-  let some (ctx, termInfo, _, _) := sorted[0]?
+  -- Collect terms and find outermost matching expression
+  let terms := collectTerms snap.infoTree
+  let some term := findOutermostTerm terms text position (anyRuleApplies rules ·)
     | return none
 
-  -- Collect ALL expressions from InfoTree with their positions
-  let allPositionsUnsorted := snap.infoTree.foldInfo (init := #[]) fun _ info arr =>
-    match info with
-    | .ofTermInfo ti =>
-      match info.pos? with
-      | some pos => arr.push (ti.expr, pos.byteIdx)
-      | none => arr
-    | _ => arr
+  -- Collect all expression positions for position claiming during traversal
+  let allPositions := collectExprPositions snap.infoTree
 
-  -- Sort by position (source order) so that position claiming works correctly
-  -- When the same expression appears multiple times, earlier occurrences get claimed first
-  let allPositions := allPositionsUnsorted.insertionSort fun (_, p1) (_, p2) => p1 < p2
-
-  -- Analyze the full expression, passing positions for lookup during traversal
-  let lctx := termInfo.lctx.sanitizeNames.run' {options := {}}
-  let nodes ← ctx.runMetaM lctx do
-    analyze termInfo.expr lctx allPositions
+  -- Analyze the full expression
+  let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
+  let nodes ← term.ctx.runMetaM lctx do
+    analyze term.termInfo.expr lctx allPositions
 
   -- DEBUG: Log position assignment results
   logToFile s!"[EffectFlow] ========================================="
   logToFile s!"[EffectFlow] === Position Debug ==="
   logToFile s!"[EffectFlow] InfoTree positions: {allPositions.size}, Nodes created: {nodes.size}"
 
-  -- Log InfoTree positions with their head constants (grouped by head constant)
   logToFile s!"[EffectFlow] --- InfoTree positions (sorted by line) ---"
   for (expr, byteOffset) in allPositions do
     let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
@@ -271,14 +192,14 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
   let definitionName := getDefinitionName snap.infoTree
 
   -- Build the DAG with context
-  let ppCtx := ctx.toPPContext lctx
+  let ppCtx := term.ctx.toPPContext lctx
 
   -- Extract initial context (function parameters)
-  let initialContext ← extractInitialContext ppCtx lctx fileUri
+  let initialContext ← extractFunctionParams ppCtx lctx
 
   -- Get the definition type (the type of the monadic computation)
-  let definitionType ← ctx.runMetaM lctx do
-    let ty ← Meta.inferType termInfo.expr
+  let definitionType ← term.ctx.runMetaM lctx do
+    let ty ← Meta.inferType term.termInfo.expr
     let tyStr := (← ppExprWithInfos ppCtx ty).fmt.pretty
     return some (AnnotatedTextTree.plain tyStr)
 

@@ -1,6 +1,5 @@
 import Lean
 import LeanDag.EffectFlow.RuleRegistry
-import LeanDag.Graph
 
 /-!
 # Built-in Effect Rules
@@ -13,8 +12,6 @@ This module provides built-in effect rules for common monadic patterns:
 -/
 
 open Lean Meta
-open LeanDag.Graph.EffectKind
-open LeanDag.Graph.EdgeKind
 open LeanDag.EffectFlow
 
 namespace LeanDag.EffectFlow
@@ -143,7 +140,7 @@ def stateGetRule : EffectRule where
   appliesTo := isStateGet
   analyze _ _ := do
     return some {
-      kind := stateRead
+      kind := "stateRead"
       stateEffect := .read
       forwardDesc := "λs. (s, s)"  -- Returns state, state unchanged
       backwardDesc := "identity"   -- No value given back (read-only)
@@ -165,7 +162,7 @@ def statePutRule : EffectRule where
     -- The value being set is the last argument
     let valueExpr := if args.size > 0 then some args[args.size - 1]! else none
     return some {
-      kind := stateWrite
+      kind := "stateWrite"
       stateEffect := .write
       forwardOutput := none        -- Returns () - unit
       givenBack := valueExpr       -- The new state value
@@ -189,7 +186,7 @@ def stateModifyRule : EffectRule where
     -- The modifier function is the last argument
     let fExpr := if args.size > 0 then some args[args.size - 1]! else none
     return some {
-      kind := stateModify
+      kind := "stateModify"
       stateEffect := .modify
       forwardOutput := none        -- Returns () - unit
       givenBack := fExpr           -- The modifier function
@@ -228,11 +225,11 @@ def monadBindRule : EffectRule where
     -- Backward: would require analyzing inside ma - not available for opaque calls
 
     return some {
-      kind := effectBind
+      kind := "effectBind"
       stateEffect := .none  -- Bind itself doesn't have a direct state effect
       children := #[
-        (ma, dataFlow, none),
-        (f, continuation, bindingLabel)  -- Use continuation edge for the "what happens next"
+        (ma, "data_flow", none),
+        (f, "continuation", bindingLabel)  -- Use continuation edge for the "what happens next"
       ]
       displayExpr := some ma  -- Show just ma, not the whole bind
       forwardOutput := some ma  -- Forward: what ma produces
@@ -257,7 +254,7 @@ def throwRule : EffectRule where
     -- The error value is the last argument
     let errExpr := if args.size > 0 then some args[args.size - 1]! else none
     return some {
-      kind := effectThrow
+      kind := "effectThrow"
       stateEffect := .error
       forwardOutput := errExpr     -- The error value
       givenBack := none            -- No value given back (error diverges)
@@ -285,11 +282,11 @@ def catchRule : EffectRule where
     let handler := args[args.size - 1]!
 
     return some {
-      kind := effectCatch
+      kind := "effectCatch"
       stateEffect := .none  -- Catch itself doesn't have a direct state effect
       children := #[
-        (ma, controlFlow, some "try"),
-        (handler, errorPropagation, some "catch")
+        (ma, "control_flow", some "try"),
+        (handler, "error_propagation", some "catch")
       ]
       forwardDesc := "match fwd_ma with Ok x => x | Err e => fwd_h e"
       backwardDesc := "match path with Ok => bwd_ma | Err => bwd_h"
@@ -311,7 +308,7 @@ def pureRule : EffectRule where
     -- The value being returned is the last argument
     let valueExpr := if args.size > 0 then some args[args.size - 1]! else none
     return some {
-      kind := effectReturn
+      kind := "effectReturn"
       stateEffect := .none
       forwardOutput := valueExpr   -- The pure value
       givenBack := none            -- No effect to undo
@@ -339,11 +336,11 @@ def ifThenElseRule : EffectRule where
     let elseBranch := args[args.size - 1]!
 
     return some {
-      kind := effectBranch
+      kind := "effectBranch"
       stateEffect := .none
       children := #[
-        (thenBranch, controlFlow, some "then"),
-        (elseBranch, controlFlow, some "else")
+        (thenBranch, "control_flow", some "then"),
+        (elseBranch, "control_flow", some "else")
       ]
       forwardDesc := "if cond then ... else ..."
       backwardDesc := ""

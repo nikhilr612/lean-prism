@@ -28,7 +28,7 @@ inductive NodeKind where
   | result
   deriving Inhabited, BEq, Repr
 
-def NodeKind.toString : NodeKind → String
+def NodeKind.toLabel : NodeKind → String
   | .binding name => s!"let {name}"
   | .lambda name => s!"fun {name}"
   | .branch label => label
@@ -37,33 +37,24 @@ def NodeKind.toString : NodeKind → String
   | .matchScrutinee => "match"
   | .result => "result"
 
-instance : ToString NodeKind := ⟨NodeKind.toString⟩
+instance : ToString NodeKind where
+  toString
+    | .binding _ => "binding"
+    | .lambda _ => "lambda"
+    | .branch _ => "branch"
+    | .condition => "condition"
+    | .conditionPart _ => "conditionPart"
+    | .matchScrutinee => "matchScrutinee"
+    | .result => "result"
 
-/-- Kind of node in the functional DAG (for graph construction). -/
-inductive BuilderNodeKind where
-  | letBinding
-  | lambda
-  | conditionPart
-  | ifCondition
-  | thenBranch
-  | elseBranch
-  | matchExpr
-  | matchArm
-  | other
-  deriving Inhabited, BEq
-
-def BuilderNodeKind.toGraphKind : BuilderNodeKind → String
-  | .letBinding => LeanDag.Graph.DataFlowKind.binding
-  | .lambda => LeanDag.Graph.DataFlowKind.lambda
-  | .conditionPart => LeanDag.Graph.DataFlowKind.conditionPart
-  | .ifCondition => LeanDag.Graph.DataFlowKind.condition
-  | .thenBranch | .elseBranch | .matchArm => LeanDag.Graph.DataFlowKind.branch
-  | .matchExpr => LeanDag.Graph.DataFlowKind.matchScrutinee
-  | .other => LeanDag.Graph.DataFlowKind.result
-
-def BuilderNodeKind.affectsParentStack : BuilderNodeKind → Bool
-  | .conditionPart | .ifCondition | .thenBranch | .elseBranch | .matchArm => false
+def NodeKind.affectsParentStack : NodeKind → Bool
+  | .conditionPart _ | .condition | .branch _ => false
   | _ => true
+
+def NodeKind.branchLabel : NodeKind → Option String
+  | .branch label => some label
+  | .conditionPart i => some s!"condition {i + 1}"
+  | _ => none
 
 /-! ## Decomposition Types -/
 
@@ -100,14 +91,13 @@ structure ParsedTermStep where
   isBinder : Bool
   position : Lsp.Position
   depth : Nat
-  nodeKind : BuilderNodeKind := .other
-  branchLabel : Option String := none
+  nodeKind : NodeKind := .result
   isComplete : Bool := true
   deriving Inhabited
 
 /-- Intermediate node during DAG construction. -/
 structure IntermediateNode where
-  nodeKind : BuilderNodeKind
+  nodeKind : NodeKind
   expression : String
   bindings : List ParsedBinding
   parentBindings : List ParsedBinding
@@ -116,7 +106,6 @@ structure IntermediateNode where
   depth : Nat
   parentId : Option Nat
   isComplete : Bool
-  branchLabel : Option String
   deriving Inhabited
 
 /-- Context for parsing term information. -/
@@ -153,14 +142,7 @@ partial def hasSorry : Expr → Bool
 
 def isCompleteExpr (e : Expr) : Bool := !hasSorry e
 
-/-! ## Binder Utilities -/
-
-def buildBinderCache (infoTree : InfoTree) (text : FileMap) : Std.HashMap FVarId Lsp.Position :=
-  infoTree.foldInfo (init := {}) fun _ctx info cache =>
-    match info with
-    | .ofTermInfo { isBinder := true, expr := .fvar fvarId .., .. } =>
-      info.range?.map (fun r => cache.insert fvarId (text.utf8PosToLspPos r.start)) |>.getD cache
-    | _ => cache
+/-! ## Binding Utilities -/
 
 def bindingKindOf (decl : LocalDecl) : BindingKind :=
   match decl.binderInfo with

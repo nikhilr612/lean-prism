@@ -1,23 +1,15 @@
 import Lean
 import JsonSchemaToLean
 
-/-!
-# Protocol Types for LeanDag
-
-This module generates types from `protocol-schema.json` and adds
-extension methods and conversion functions for compatibility with the Lean LSP types.
--/
 
 open Lean
 
 namespace LeanDag
 
-/-! ## Generated Types from JSON Schema -/
 
--- Generate all types from the JSON schema
 gen_types_from_schema "../protocol-schema.json"
 
-/-! ## DiffTag Conversion Functions -/
+
 
 open Lean.Widget (DiffTag)
 
@@ -57,14 +49,11 @@ instance : Coe Lsp.Position LineCharacterPosition := ⟨LineCharacterPosition.fr
 
 /-! ## AnnotatedTextTree Extension Methods -/
 
-/-- Create plain text (no diff info). -/
 def AnnotatedTextTree.plain (s : String) : AnnotatedTextTree := .text s
 
-/-- Wrap text with a diff tag. -/
 def AnnotatedTextTree.withDiff (t : AnnotatedTextTree) (tag : SubexpressionDiffTag) : AnnotatedTextTree :=
   .tag { diffStatus := some tag } t
 
-/-- Extract plain text, stripping all tags. -/
 partial def AnnotatedTextTree.toPlainText : AnnotatedTextTree → String
   | .text s => s
   | .append children => String.join (children.toList.map AnnotatedTextTree.toPlainText)
@@ -105,24 +94,7 @@ def GenericDag.len (dag : GenericDag) : Nat :=
 def GenericDag.get (dag : GenericDag) (id : Nat) : Option GraphNode :=
   dag.nodes.find? (·.id == id)
 
-/-- Get the root node. -/
-def GenericDag.rootNode (dag : GenericDag) : Option GraphNode :=
-  dag.rootNodeId.bind dag.get
 
-/-- Get the current node. -/
-def GenericDag.currentNode (dag : GenericDag) : Option GraphNode :=
-  dag.currentNodeId.bind dag.get
 
-/-- Check if this is a proof DAG. -/
-def GenericDag.isProof (dag : GenericDag) : Bool :=
-  dag.displayStyle == .proof
-
-/-- Check if this is a dataflow DAG. -/
-def GenericDag.isDataflow (dag : GenericDag) : Bool :=
-  dag.displayStyle == .dataflow
-
-/-- Check if this is an effectflow DAG. -/
-def GenericDag.isEffectflow (dag : GenericDag) : Bool :=
-  dag.displayStyle == .effectflow
 
 end LeanDag

@@ -112,4 +112,20 @@ def EffectRule.withChildren (name : Name) (priority : Nat := 100)
     (analyze : Expr → LocalContext → MetaM (Option AnalyzeResult)) : EffectRule :=
   { name, priority, appliesTo, analyze }
 
+/-! ## Metadata Helpers -/
+
+def mkEffectMetadata (forward backward : String) : Json :=
+  Json.mkObj [("forward", forward), ("backward", backward)]
+
+def getMetadataStr (metadata : Option Json) (key : String) : Option String :=
+  metadata.bind fun j => j.getObjValAs? String key |>.toOption
+
+def addToMetadata (metadata : Option Json) (key : String) (value : String) : Json :=
+  match metadata with
+  | none => Json.mkObj [(key, value)]
+  | some j =>
+    match j with
+    | .obj kvs => .obj (kvs.insert key (.str value))
+    | _ => Json.mkObj [(key, value)]
+
 end LeanDag.EffectFlow

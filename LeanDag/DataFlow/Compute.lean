@@ -2,6 +2,7 @@ import Lean
 import Lean.Meta.Basic
 import LeanDag.Protocol
 import LeanDag.Graph
+import LeanDag.SearchExpression
 import LeanDag.Logging
 import LeanDag.DataFlow.Types
 import LeanDag.DataFlow.RuleRegistry
@@ -15,29 +16,10 @@ Uses the rule-based decomposition system from `LeanDag.DataFlow.RuleRegistry`.
 
 open Lean Elab Server Meta
 open LeanDag (logToFile getDefinitionName)
-open LeanDag.Graph.DataFlowKind
+open LeanDag.SearchExpression (CollectedTerm collectTerms findOutermostTerm findCurrentNodeId buildBinderCache)
 open LeanDag.DataFlow
 
 namespace LeanDag.DataFlow
-
-/-! # NodeKind to BuilderNodeKind Conversion -/
-
-def nodeKindToBuilderKind : NodeKind → BuilderNodeKind
-  | .binding _ => .letBinding
-  | .lambda _ => .lambda
-  | .condition => .ifCondition
-  | .conditionPart _ => .conditionPart
-  | .branch label =>
-    if label == "then" then .thenBranch
-    else if label == "else" then .elseBranch
-    else .matchArm
-  | .matchScrutinee => .matchExpr
-  | .result => .other
-
-def nodeKindBranchLabel : NodeKind → Option String
-  | .branch label => some label
-  | .conditionPart i => some s!"condition {i + 1}"
-  | _ => none
 
 /-! # Type Pretty-Printing -/
 
@@ -71,58 +53,69 @@ def protoNodeToStep (ctx : ContextInfo) (lctx : LocalContext) (ppCtx : PPContext
     isBinder := false
     position := lspPos
     depth
-    nodeKind := nodeKindToBuilderKind node.kind
-    branchLabel := nodeKindBranchLabel node.kind
+    nodeKind := node.kind
     isComplete := isCompleteExpr node.expr
   }
 
+/-! # Expression Traversal -/
+
+/-- Recursively traverse an expression using rule-based decomposition.
+    Returns a list of (ProtoNode, depth) pairs for all decomposed nodes. -/
+partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat)
+    (maxDepth : Nat := 20) : MetaM (List (ProtoNode × Nat)) := do
+  if depth >= maxDepth then return []
+
+  match ← findRule e with
+  | some rule =>
+    match ← rule.decompose e lctx with
+    | some result =>
+      -- Collect nodes from this decomposition
+      let nodesWithDepth := result.nodes.toList.map (·, depth)
+
+      -- Recursively traverse children
+      let childResults ← match result.children with
+        | some children =>
+          children.toList.foldlM (init := []) fun acc child => do
+            let childNodes ← traverseExpr lctx child (depth + 1) maxDepth
+            return acc ++ childNodes
+        | none => pure []
+
+      return nodesWithDepth ++ childResults
+    | none => return []
+  | none => return []
+
 /-! # Term Info Collection -/
 
-/-- Collect significant TermInfo nodes from InfoTree using rule-based decomposition. -/
+/-- Collect term steps by traversing expressions using rule-based decomposition. -/
 def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
     : RequestM (List ParsedTermStep) := do
   let rules ← getRules
+  let terms := collectTerms infoTree
 
-  -- Collect TermInfos that match any rule
-  let rawSteps := infoTree.foldInfo (init := []) fun ctx info acc =>
-    match info with
-    | .ofTermInfo termInfo =>
-      if anyRuleApplies rules termInfo.expr then
-        let pos? := info.pos? <|> info.range?.map (·.start) <|> termInfo.stx.getRange?.map (·.start)
-        pos?.map (fun pos => (ctx, termInfo, pos) :: acc) |>.getD acc
-      else acc
-    | _ => acc
+  -- Find outermost matching expression using shared utility
+  -- Use line 0 to get the earliest/outermost matching term
+  let some term := findOutermostTerm terms pctx.text ⟨0, 0⟩ (anyRuleApplies rules ·)
+    | return []
 
+  let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
+  let ppCtx := term.ctx.toPPContext lctx
+  let bindings ← formatBindings ppCtx lctx pctx.binderCache pctx.fileUri
+  let baseLspPos : Lsp.Position := match term.startPos with
+    | some pos => pctx.text.utf8PosToLspPos pos
+    | none => ⟨0, 0⟩
+
+  -- Traverse the expression tree using rules
+  let nodesWithDepth ← term.ctx.runMetaM lctx do
+    traverseExpr lctx term.termInfo.expr 0
+
+  -- Convert ProtoNodes to ParsedTermSteps
   let mut result : List ParsedTermStep := []
-  for (ctx, termInfo, pos) in rawSteps do
-    let lctx := termInfo.lctx.sanitizeNames.run' {options := {}}
-    let ppCtx := ctx.toPPContext lctx
-    let bindings ← formatBindings ppCtx lctx pctx.binderCache pctx.fileUri
-    let lspPos := pctx.text.utf8PosToLspPos pos
-
-    -- Use rule-based decomposition
-    let decompResult? ← ctx.runMetaM lctx do findRule termInfo.expr >>= fun
-      | some rule => rule.decompose termInfo.expr lctx
-      | none => pure none
-
-    match decompResult? with
-    | some decompResult =>
-      -- Convert each ProtoNode to a ParsedTermStep
-      for h : i in [:decompResult.nodes.size] do
-        let node := decompResult.nodes[i]
-        let nodePos := ⟨lspPos.line, lspPos.character + i⟩
-        let step ← protoNodeToStep ctx lctx ppCtx bindings nodePos node
-          termInfo.expectedType? i
-        result := step :: result
-    | none =>
-      -- Fallback: create a single node for the expression
-      let exprStr ← ctx.runMetaM lctx do pure (← ppExprWithInfos ppCtx termInfo.expr).fmt.pretty
-      let typeStr ← ctx.runMetaM lctx do ppGoalType ctx ppCtx (← Meta.inferType termInfo.expr)
-      result := {
-        expression := exprStr, bindings, expectedType := some typeStr
-        isBinder := termInfo.isBinder, position := lspPos, depth := 0
-        nodeKind := .other, isComplete := isCompleteExpr termInfo.expr
-      } :: result
+  for (node, depth) in nodesWithDepth do
+    -- Offset position by depth to differentiate nodes at different levels
+    let nodePos : Lsp.Position := ⟨baseLspPos.line + depth, baseLspPos.character⟩
+    let step ← protoNodeToStep term.ctx lctx ppCtx bindings nodePos node
+      term.termInfo.expectedType? depth
+    result := step :: result
 
   return result
 
@@ -159,7 +152,7 @@ def buildIntermediateNodes (steps : Array ParsedTermStep) : Array IntermediateNo
     let mut depth := parentStack.length
 
     match step.nodeKind with
-    | .conditionPart =>
+    | .conditionPart _ =>
       match lastConditionPartId with
       | some pid =>
         parentId := some pid
@@ -171,7 +164,7 @@ def buildIntermediateNodes (steps : Array ParsedTermStep) : Array IntermediateNo
             parentId := some pid; parentBindings := pb; break
       lastConditionPartId := some idx
 
-    | .ifCondition =>
+    | .condition =>
       match lastConditionPartId with
       | some pid =>
         parentId := some pid
@@ -184,12 +177,12 @@ def buildIntermediateNodes (steps : Array ParsedTermStep) : Array IntermediateNo
       lastConditionId := some idx
       lastConditionPartId := none
 
-    | .thenBranch | .elseBranch =>
+    | .branch _ =>
       parentId := lastConditionId
       depth := lastConditionId.bind (fun i => nodes[i]?) |>.map (·.depth + 1) |>.getD depth
       parentBindings := step.bindings
 
-    | .matchExpr =>
+    | .matchScrutinee =>
       for (pid, pb) in parentStack do
         if pb.length <= step.bindings.length then
           parentId := some pid; parentBindings := pb; break
@@ -204,7 +197,7 @@ def buildIntermediateNodes (steps : Array ParsedTermStep) : Array IntermediateNo
       nodeKind := step.nodeKind, expression := step.expression
       bindings := step.bindings, parentBindings, expectedType := step.expectedType
       position := step.position, depth, parentId
-      isComplete := step.isComplete, branchLabel := step.branchLabel
+      isComplete := step.isComplete
     }
 
     if step.nodeKind.affectsParentStack then
@@ -228,12 +221,12 @@ def buildGraphNodes (nodes : Array IntermediateNode) (childrenMap : Std.HashMap 
     let node := nodes[idx]!
     let children := childrenMap.get? idx |>.getD #[]
     let edges := children.map fun cid =>
-      { target := cid, label := nodes[cid]?.bind (·.branchLabel)
+      { target := cid, label := nodes[cid]?.map (·.nodeKind.branchLabel) |>.join
         kind := none, attributes := Json.mkObj [] : GraphEdge }
     graphNodes := graphNodes.push {
       id := idx
       content := .plain node.expression
-      kind := node.nodeKind.toGraphKind
+      kind := s!"{node.nodeKind}"
       position := node.position
       edges, parent := node.parentId, depth := node.depth
       metadata := Json.mkObj [
@@ -242,7 +235,7 @@ def buildGraphNodes (nodes : Array IntermediateNode) (childrenMap : Std.HashMap 
         ("new_binding_indices", Json.arr (newBindingIndices node.parentBindings node.bindings |>.map toJson)),
         ("expected_type", node.expectedType.getD ""),
         ("is_complete", node.isComplete),
-        ("branch_label", node.branchLabel.getD "")
+        ("branch_label", node.nodeKind.branchLabel.getD "")
       ]
     }
   return graphNodes

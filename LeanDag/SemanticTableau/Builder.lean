@@ -1,6 +1,5 @@
 import Lean
 import LeanDag.Protocol
-import LeanDag.Graph
 import LeanDag.SemanticTableau.InfoTreeParser
 import LeanDag.SemanticTableau.DiffComputation
 
@@ -10,7 +9,7 @@ namespace LeanDag.SemanticTableau
 
 open LeanDag.SemanticTableau.InfoTreeParser
 open LeanDag.SemanticTableau (TacticProofState.diffBefore TacticProofState.diffAfter)
-open LeanDag.Graph.ProofKind
+open LeanDag.ProofKind
 open LeanDag (getDefinitionName)
 
 /-! ## DAG Building -/
