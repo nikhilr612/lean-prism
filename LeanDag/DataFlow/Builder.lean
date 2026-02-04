@@ -199,26 +199,6 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
     | _ => (ip, ir, sr, n)
   _ ← logToFile s!"    significant: info.pos={infoPos}, info.range={infoRange}, stx.range={stxRange}, none={none_}"
 
-  -- Collect lambda info for debugging
-  let lambdaInfos := infoTree.foldInfo (init := []) fun _ info acc =>
-    match info with
-    | .ofTermInfo termInfo =>
-      if termInfo.expr.isLambda then
-        if let .lam name _ body _ := termInfo.expr then
-          let nameStr := name.toString
-          let isSynthetic := nameStr.isSyntheticParamName
-          let bodyFn := (unwrapMdata body).getAppFn
-          let bodyFnName := if let .const n _ := bodyFn then n.toString else s!"non-const:{bodyFn.ctorName}"
-          let isMatch := TermPatterns.isMatchExpr (unwrapMdata body)
-          let isElab := TermPatterns.isElaborationLambda termInfo.expr
-          let ruleApplies := LeanDag.DataFlow.anyRuleApplies rules termInfo.expr
-          (nameStr, isSynthetic, bodyFnName, isMatch, isElab, ruleApplies) :: acc
-        else acc
-      else acc
-    | _ => acc
-  for (nameStr, isSynthetic, bodyFnName, isMatch, isElab, ruleApplies) in lambdaInfos do
-    _ ← logToFile s!"    lambda: name={nameStr} isSynthetic={isSynthetic} bodyFn={bodyFnName} isMatch={isMatch} isElab={isElab} ruleApplies={ruleApplies}"
-
   let steps := infoTree.foldInfo (init := []) fun ctx info acc =>
     match info with
     | .ofTermInfo termInfo =>
@@ -368,6 +348,23 @@ def nodeKindToString : NodeKind → String
   | .matchArm => branch
   | .other => result
 
+/-- Convert navigation location to JSON. -/
+def navigationLocationToJson (loc : NavigationTargetLocation) : Json :=
+  Json.mkObj [
+    ("uri", loc.uri),
+    ("position", Json.mkObj [
+      ("line", loc.position.line),
+      ("character", loc.position.character)
+    ])
+  ]
+
+/-- Convert navigation targets to JSON. -/
+def navigationTargetsToJson (nav : PreresolvedNavigationTargets) : Json :=
+  Json.mkObj [
+    ("definition", nav.definition.map navigationLocationToJson |>.getD Json.null),
+    ("type_definition", nav.typeDefinition.map navigationLocationToJson |>.getD Json.null)
+  ]
+
 /-- Convert bindings to JSON for metadata. -/
 def bindingsToJson (bindings : Array LocalBinding) : Json :=
   .arr (bindings.map fun b => Json.mkObj [
@@ -378,7 +375,8 @@ def bindingsToJson (bindings : Array LocalBinding) : Json :=
       | .letBind => "let_bind"
       | .funParam => "fun_param"
       | .matchVar => "match_var"
-      | .forVar => "for_var")
+      | .forVar => "for_var"),
+    ("navigation_locations", b.navigationLocations.map navigationTargetsToJson |>.getD Json.null)
   ])
 
 /-- Intermediate node during DAG construction. -/
@@ -621,30 +619,11 @@ def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position) :
     logToFile s!"  returning none (no steps)"
     return none
 
-  -- Debug: log all bindings from collected steps
-  for step in steps do
-    let bindingInfo := step.bindings.map fun b =>
-      let kindStr := match b.binding.bindingKind with
-        | .funParam => "funParam"
-        | .letBind => "letBind"
-        | .matchVar => "matchVar"
-        | .forVar => "forVar"
-      s!"{b.binding.name}:{kindStr}"
-    logToFile s!"    step bindings: {bindingInfo}"
-
   -- Get definition name from InfoTree
   let definitionName := getDefinitionName snap.infoTree
 
   let dag := buildDag steps position definitionName
-  logToFile s!"  buildDag returned {dag.nodes.size} nodes"
-  logToFile s!"  initialContext size: {dag.initialContext.size}"
-  for b in dag.initialContext do
-    let kindStr := match b.bindingKind with
-      | .funParam => "funParam"
-      | .letBind => "letBind"
-      | .matchVar => "matchVar"
-      | .forVar => "forVar"
-    logToFile s!"    initialContext: {b.name} : {b.type.toPlainText} ({kindStr})"
+  logToFile s!"  buildDag returned {dag.nodes.size} nodes, initialContext={dag.initialContext.size}"
 
   return some dag
 
