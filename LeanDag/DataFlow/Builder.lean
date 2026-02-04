@@ -621,11 +621,30 @@ def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position) :
     logToFile s!"  returning none (no steps)"
     return none
 
+  -- Debug: log all bindings from collected steps
+  for step in steps do
+    let bindingInfo := step.bindings.map fun b =>
+      let kindStr := match b.binding.bindingKind with
+        | .funParam => "funParam"
+        | .letBind => "letBind"
+        | .matchVar => "matchVar"
+        | .forVar => "forVar"
+      s!"{b.binding.name}:{kindStr}"
+    logToFile s!"    step bindings: {bindingInfo}"
+
   -- Get definition name from InfoTree
   let definitionName := getDefinitionName snap.infoTree
 
   let dag := buildDag steps position definitionName
   logToFile s!"  buildDag returned {dag.nodes.size} nodes"
+  logToFile s!"  initialContext size: {dag.initialContext.size}"
+  for b in dag.initialContext do
+    let kindStr := match b.bindingKind with
+      | .funParam => "funParam"
+      | .letBind => "letBind"
+      | .matchVar => "matchVar"
+      | .forVar => "forVar"
+    logToFile s!"    initialContext: {b.name} : {b.type.toPlainText} ({kindStr})"
 
   return some dag
 
