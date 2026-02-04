@@ -136,24 +136,22 @@ def isEffectfulTree (infoTree : InfoTree) : IO Bool := do
   let terms := collectTerms infoTree
   return terms.any fun t => isMonadicExpr t.termInfo.expr
 
-/-- Compute effect flow DAG from a snapshot and position.
+/-- Compute effect flow DAG from an InfoTree and position. Pure version.
     Returns None if not effectful code or analysis fails.
 
     Strategy: Find the outermost monadic expression that contains the cursor,
     analyze it fully, then mark which nodes are at/before cursor position. -/
-def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
-    : RequestM (Option GenericDag) := do
-  let doc ← RequestM.readDoc
-  let text := doc.meta.text
+def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (text : FileMap)
+    : IO (Option GenericDag) := do
   let rules ← getRules
 
   -- Collect terms and find outermost matching expression
-  let terms := collectTerms snap.infoTree
+  let terms := collectTerms infoTree
   let some term := findOutermostTerm terms text position (anyRuleApplies rules ·)
     | return none
 
   -- Collect all expression positions for position claiming during traversal
-  let allPositions := collectExprPositions snap.infoTree
+  let allPositions := collectExprPositions infoTree
 
   -- Analyze the full expression
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
@@ -196,7 +194,7 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
     return none
 
   -- Get definition name from InfoTree
-  let definitionName := getDefinitionName snap.infoTree
+  let definitionName := getDefinitionName infoTree
 
   -- Build the DAG with context
   let ppCtx := term.ctx.toPPContext lctx
@@ -213,5 +211,16 @@ def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
   let dag ← buildEffectDag nodes ppCtx text definitionName definitionType initialContext position
 
   return some dag
+
+/-- Compute effect flow DAG from a snapshot and position.
+    Returns None if not effectful code or analysis fails.
+
+    Strategy: Find the outermost monadic expression that contains the cursor,
+    analyze it fully, then mark which nodes are at/before cursor position. -/
+def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
+    : RequestM (Option GenericDag) := do
+  let doc ← RequestM.readDoc
+  let text := doc.meta.text
+  computeEffectFlowDagPure snap.infoTree position text
 
 end LeanDag.EffectFlow

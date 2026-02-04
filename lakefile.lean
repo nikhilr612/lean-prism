@@ -64,3 +64,8 @@ lean_exe «lean-dag-tests» where
 lean_exe «lean-dag» where
   root := `Main
   supportInterpreter := true
+
+/-- Debug tool for outputting GenericDag JSON from a file and position -/
+lean_exe «print-json» where
+  root := `PrintJsonMain
+  supportInterpreter := true

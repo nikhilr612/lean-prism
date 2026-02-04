@@ -2,7 +2,7 @@
 
 An info view is a [proof assistant](https://en.wikipedia.org/wiki/Proof_assistant)-specific user interface that helps mathematicians / developers while writing proofs. The official [Lean Info-View source](https://github.com/leanprover/vscode-lean4/tree/master/lean4-infoview) does not provide much more than a list of open goals and premises.
 
-This project goes *a bit further* and exposes an additional TCP port. This bi-directional TCP server connection exposes data about the proof / program state that can be used to **visualize your code**.
+This project goes _a bit further_ and exposes an additional TCP port. This bi-directional TCP server connection exposes data about the proof / program state that can be used to **visualize your code**.
 
 ## How Does It Work?
 
@@ -10,7 +10,7 @@ All the logic is build around a custom RPC server method. Lean allows users to s
 
 The TCP server is initialized lazily upon the first user interaction with the Lean LSP.
 
-## Developing front-ends
+## Developing New Front-Ends
 
 To be able to build a front-end on top of library, you need to connect with the TCP port used use the RPC-JSON protocol to speak with it.
 
@@ -18,3 +18,25 @@ The format of the RPC-JSON sent out by this RPC server method is documented in [
 The JSON schema file in this repo can be used for automatic code-generation of safe APIs (in Rust, JavaScript, or other languages that support this). See for example [`typify`](https://docs.rs/typify/latest/typify/).
 
 **Important**: specify the hash of this repository to make sure you are affected by schema updates.
+Follow the JSON schema in this repository closely when writing code. Open an issue if changes are required.
+
+## Development on Back-End
+
+You can debug graph generation using the binary:
+
+```bash
+lake exe print-json Demo/Sorting.lean 3:15
+```
+
+This will print JSON to standard output of the graph that would be sent over TCP.
+
+Are you a Nu user?
+
+```bash
+lake exe print-json Demo/Sorting.lean 3:15 | from json | explore
+```
+
+## Style
+
+No function calls with more than 3 arguments
+Avoid passing bools around to functions with multiple arguments

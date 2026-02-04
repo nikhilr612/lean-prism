@@ -216,6 +216,10 @@ structure ParserContext where
   fileUri     : String
   mode        : ParserMode := .full
 
+/-- Extended parser context with FileMap for pure parsing. -/
+structure ParserContextWithText extends ParserContext where
+  text : FileMap
+
 /-- Format a hypothesis directly to ProofContextHypothesis. -/
 def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (binderCache : BinderCache) (fileUri : String)
     : IO LeanDag.ProofContextHypothesis := do
@@ -234,10 +238,10 @@ def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (binderCache : Bi
     navigationLocations
   }
 
-/-- Format goal directly to ParsedGoal with ProofObligation. -/
-def formatGoal (ctx : ContextInfo) (id : MVarId) (binderCache : BinderCache) (fileUri : String) : RequestM ParsedGoal := do
-  let some decl := ctx.mctx.findDecl? id
-    | throwThe RequestError ⟨.invalidParams, "goalNotFoundInMctx"⟩
+/-- Format goal directly to ParsedGoal with ProofObligation. Pure version. -/
+def formatGoalPure (ctx : ContextInfo) (id : MVarId) (binderCache : BinderCache) (fileUri : String)
+    : IO (Option ParsedGoal) := do
+  let some decl := ctx.mctx.findDecl? id | return none
   let lctx := decl.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := ctx.toPPContext lctx
   let hyps ← lctx.foldrM (init := []) fun hypDecl acc => do
@@ -251,14 +255,22 @@ def formatGoal (ctx : ContextInfo) (id : MVarId) (binderCache : BinderCache) (fi
     id := id.name.toString
     navigationLocations := none
   }
-  return { obligation, hypotheses := hyps, mvarId := id }
+  return some { obligation, hypotheses := hyps, mvarId := id }
+
+/-- Format goal directly to ParsedGoal with ProofObligation. -/
+def formatGoal (ctx : ContextInfo) (id : MVarId) (binderCache : BinderCache) (fileUri : String)
+    : RequestM ParsedGoal := do
+  let some result ← formatGoalPure ctx id binderCache fileUri
+    | throwThe RequestError ⟨.invalidParams, "goalNotFoundInMctx"⟩
+  return result
 
 def filterUnassignedGoals (goals : List MVarId) (mctx : MetavarContext) : List MVarId :=
   goals.filter fun id =>
     (mctx.findDecl? id).isSome && !mctx.eAssignment.contains id && !mctx.dAssignment.contains id
 
-def computeGoalChanges (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.TacticInfo)
-    : RequestM (List GoalChange) := do
+/-- Pure version of computeGoalChanges that uses IO instead of RequestM. -/
+def computeGoalChangesPure (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.TacticInfo)
+    : IO (List GoalChange) := do
   let goalMVars := tInfo.goalsBefore ++ tInfo.goalsAfter
   let ppCtx := { ctx with mctx := tInfo.mctxAfter }
   let goalsBefore := filterUnassignedGoals goalMVars tInfo.mctxBefore
@@ -270,10 +282,14 @@ def computeGoalChanges (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.
     let some goalDecl := tInfo.mctxBefore.findDecl? goalBefore | return none
     let assignedMVars ← ctx.runMetaM goalDecl.lctx (findAssignedMVars goalBefore tInfo.mctxAfter)
     let hypothesisDependencies ← ctx.runMetaM goalDecl.lctx (findUsedHypotheses goalBefore goalDecl tInfo.mctxAfter)
-    let goalBefore ← formatGoal ppCtx goalBefore pctx.binderCache pctx.fileUri
-    let goalsAfter ← (uniqueAfter.filter assignedMVars.contains).mapM fun id =>
-      formatGoal ppCtx id pctx.binderCache pctx.fileUri
+    let some goalBefore ← formatGoalPure ppCtx goalBefore pctx.binderCache pctx.fileUri | return none
+    let goalsAfter ← (uniqueAfter.filter assignedMVars.contains).filterMapM fun id =>
+      formatGoalPure ppCtx id pctx.binderCache pctx.fileUri
     return some { hypothesisDependencies, goalBefore, goalsAfter }
+
+def computeGoalChanges (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.TacticInfo)
+    : RequestM (List GoalChange) :=
+  computeGoalChangesPure pctx ctx tInfo
 
 def formatRewriteSteps (stx : Syntax) (steps : List ParsedStep) : List ParsedStep :=
   match stx with
@@ -293,11 +309,38 @@ def compareNameNum : Name → Name → Bool
 def formatTacticString (s : String) : String :=
   (s.splitOn "\n").headD "" |>.trimAscii.toString
 
+def getSourceRangePure (sub : Substring.Raw) (text : FileMap) : SourceRange :=
+  { start := text.utf8PosToLspPos sub.startPos, stop := text.utf8PosToLspPos sub.stopPos }
+
 def getSourceRange (sub : Substring.Raw) : RequestM SourceRange := do
   let text := (← RequestM.readDoc).meta.text
-  return { start := text.utf8PosToLspPos sub.startPos, stop := text.utf8PosToLspPos sub.stopPos }
+  return getSourceRangePure sub text
 
 /-! ## Main Parser -/
+
+/-- Pure version of parseTacticInfo that uses IO instead of RequestM.
+    Note: singleTactic mode is not supported in pure version. -/
+partial def parseTacticInfoPure (pctx : ParserContextWithText) (ctx : ContextInfo) (info : Info) (acc : ParseResult)
+    : IO ParseResult := do
+  let some ctx := info.updateContext? ctx | panic! "unexpected context node"
+  let .ofTacticInfo tInfo := info | return acc
+  let some sub := getTacticSubstring tInfo | return acc
+  let tacticString := formatTacticString sub.toString
+  let steps := formatRewriteSteps tInfo.stx acc.steps
+  let position := getSourceRangePure sub pctx.text
+  let changes ← computeGoalChangesPure pctx.toParserContext ctx tInfo
+  let currentGoals := changes.flatMap fun c => c.goalBefore :: c.goalsAfter
+  let allGoals := acc.allGoals.insertMany currentGoals
+  let stepGoals := steps.flatMap fun s => s.goalsAfter ++ s.spawnedGoals
+  let orphanedGoals := currentGoals.foldl Std.HashSet.erase (stepGoals.foldl Std.HashSet.erase allGoals)
+    |>.toArray.insertionSort (compareNameNum ·.mvarId.name ·.mvarId.name) |>.toList
+  let theorems := []  -- singleTactic mode not supported in pure version
+  let existingGoals := steps.map (·.goalBefore)
+  let newSteps := changes.filterMap fun c =>
+    if existingGoals.elem c.goalBefore then none
+    else some { tacticString, goalBefore := c.goalBefore, goalsAfter := c.goalsAfter,
+                hypothesisDependencies := c.hypothesisDependencies, spawnedGoals := orphanedGoals, position, theorems }
+  return { steps := newSteps ++ steps, allGoals }
 
 partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : Info) (acc : ParseResult)
     : RequestM ParseResult := do
@@ -323,12 +366,31 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
                 hypothesisDependencies := c.hypothesisDependencies, spawnedGoals := orphanedGoals, position, theorems }
   return { steps := newSteps ++ steps, allGoals }
 
+/-- Pure version of visitNode. -/
+partial def visitNodePure (pctx : ParserContextWithText) (ctx : ContextInfo) (info : Info) (results : List (Option ParseResult))
+    : IO ParseResult := do
+  let results := results.filterMap id
+  let steps := results.flatMap (·.steps)
+  let allGoals := Std.HashSet.ofList (results.flatMap (·.allGoals.toList))
+  parseTacticInfoPure pctx ctx info { steps, allGoals }
+
 partial def visitNode (pctx : ParserContext) (ctx : ContextInfo) (info : Info) (results : List (Option ParseResult))
     : RequestM ParseResult := do
   let results := results.filterMap id
   let steps := results.flatMap (·.steps)
   let allGoals := Std.HashSet.ofList (results.flatMap (·.allGoals.toList))
   parseTacticInfo pctx ctx info { steps, allGoals }
+
+/-- Parse InfoTree with explicit text and fileUri. Pure version for standalone use. -/
+def parseInfoTreePure (infoTree : InfoTree) (text : FileMap) (fileUri : String)
+    : IO (Option ParseResult) := do
+  let pctx : ParserContextWithText := {
+    infoTree
+    binderCache := buildBinderCache infoTree text
+    fileUri
+    text
+  }
+  infoTree.visitM (postNode := fun ctx info _ results => visitNodePure pctx ctx info results)
 
 /-- Parse InfoTree with cached binder locations for efficient goto resolution. -/
 def parseInfoTree (infoTree : InfoTree) : RequestM (Option ParseResult) := do

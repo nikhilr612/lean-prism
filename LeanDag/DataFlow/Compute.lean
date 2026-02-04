@@ -37,10 +37,10 @@ def ppGoalType (ctx : ContextInfo) (ppCtx : PPContext) (ty : Expr) : MetaM Strin
 
 /-! # ProtoNode to ParsedTermStep Conversion -/
 
-/-- Convert a ProtoNode to a ParsedTermStep by enriching with UI information. -/
-def protoNodeToStep (ctx : ContextInfo) (lctx : LocalContext) (ppCtx : PPContext)
+/-- Convert a ProtoNode to a ParsedTermStep by enriching with UI information. Pure version. -/
+def protoNodeToStepPure (ctx : ContextInfo) (lctx : LocalContext) (ppCtx : PPContext)
     (bindings : List ParsedBinding) (lspPos : Lsp.Position) (node : ProtoNode)
-    (expectedType? : Option Expr) (depth : Nat) : RequestM ParsedTermStep := do
+    (expectedType? : Option Expr) (depth : Nat) : IO ParsedTermStep := do
   let exprStr ← ctx.runMetaM lctx do pure (← ppExprWithInfos ppCtx node.expr).fmt.pretty
   let typeStr ← ctx.runMetaM lctx do
     match expectedType? with
@@ -56,6 +56,12 @@ def protoNodeToStep (ctx : ContextInfo) (lctx : LocalContext) (ppCtx : PPContext
     nodeKind := node.kind
     isComplete := isCompleteExpr node.expr
   }
+
+/-- Convert a ProtoNode to a ParsedTermStep by enriching with UI information. -/
+def protoNodeToStep (ctx : ContextInfo) (lctx : LocalContext) (ppCtx : PPContext)
+    (bindings : List ParsedBinding) (lspPos : Lsp.Position) (node : ProtoNode)
+    (expectedType? : Option Expr) (depth : Nat) : RequestM ParsedTermStep :=
+  protoNodeToStepPure ctx lctx ppCtx bindings lspPos node expectedType? depth
 
 /-! # Expression Traversal -/
 
@@ -86,16 +92,26 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat)
 
 /-! # Term Info Collection -/
 
-/-- Collect term steps by traversing expressions using rule-based decomposition. -/
-def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
-    : RequestM (List ParsedTermStep) := do
+/-- Collect term steps by traversing expressions using rule-based decomposition. Pure version. -/
+def collectTermInfosPure (pctx : TermParserContext) (infoTree : InfoTree)
+    : IO (List ParsedTermStep) := do
   let rules ← getRules
   let terms := collectTerms infoTree
 
+  logToFile s!"  [collectTermInfosPure] rules.size={rules.size}, terms.size={terms.size}"
+
+  -- Debug: find terms that match rules
+  let matchingTerms := terms.filter fun t => anyRuleApplies rules t.termInfo.expr
+  logToFile s!"  [collectTermInfosPure] matchingTerms.size={matchingTerms.size}"
+  for term in matchingTerms.take 3 do
+    let exprKind := term.termInfo.expr.ctorName
+    logToFile s!"  [collectTermInfosPure] MATCHING term kind={exprKind}"
+
   -- Find outermost matching expression using shared utility
-  -- Use line 0 to get the earliest/outermost matching term
-  let some term := findOutermostTerm terms pctx.text ⟨0, 0⟩ (anyRuleApplies rules ·)
-    | return []
+  let some term := findOutermostTerm terms pctx.text pctx.position (anyRuleApplies rules ·)
+    | do
+      logToFile s!"  [collectTermInfosPure] No outermost term found matching rules"
+      return []
 
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := term.ctx.toPPContext lctx
@@ -113,11 +129,16 @@ def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
   for (node, depth) in nodesWithDepth do
     -- Offset position by depth to differentiate nodes at different levels
     let nodePos : Lsp.Position := ⟨baseLspPos.line + depth, baseLspPos.character⟩
-    let step ← protoNodeToStep term.ctx lctx ppCtx bindings nodePos node
+    let step ← protoNodeToStepPure term.ctx lctx ppCtx bindings nodePos node
       term.termInfo.expectedType? depth
     result := step :: result
 
   return result
+
+/-- Collect term steps by traversing expressions using rule-based decomposition. -/
+def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
+    : RequestM (List ParsedTermStep) :=
+  collectTermInfosPure pctx infoTree
 
 /-! # DAG Construction -/
 
@@ -272,34 +293,39 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
 
 /-! # Main Entry Point -/
 
-/-- Parse term-mode InfoTree and build GenericDag with dataflow display style. -/
-def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
-    : RequestM (Option GenericDag) := do
-  let doc ← RequestM.readDoc
-  let text := doc.meta.text
+/-- Parse term-mode InfoTree and build GenericDag with dataflow display style. Pure version. -/
+def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
+    (text : FileMap) (fileUri : String) : IO (Option GenericDag) := do
+  logToFile s!"computeFunctionalDagPure: position={position}"
 
-  logToFile s!"computeFunctionalDag: position={position}"
-
-  let isTermMode := isTermModeTree snap.infoTree
+  let isTermMode := isTermModeTree infoTree
   logToFile s!"  isTermModeTree={isTermMode}"
   unless isTermMode do return none
 
   let pctx : TermParserContext := {
-    binderCache := buildBinderCache snap.infoTree text
-    fileUri := doc.meta.uri
+    binderCache := buildBinderCache infoTree text
+    fileUri
     text
+    position
   }
 
-  let steps ← collectTermInfos pctx snap.infoTree
+  let steps ← collectTermInfosPure pctx infoTree
   logToFile s!"  collectTermInfos returned {steps.length} steps"
   if steps.isEmpty then
     logToFile s!"  returning none (no steps)"
     return none
 
-  let definitionName := getDefinitionName snap.infoTree
+  let definitionName := getDefinitionName infoTree
   let dag := buildDag steps position definitionName
   logToFile s!"  buildDag returned {dag.nodes.size} nodes, initialContext={dag.initialContext.size}"
 
   return some dag
+
+/-- Parse term-mode InfoTree and build GenericDag with dataflow display style. -/
+def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
+    : RequestM (Option GenericDag) := do
+  let doc ← RequestM.readDoc
+  let text := doc.meta.text
+  computeFunctionalDagPure snap.infoTree position text doc.meta.uri
 
 end LeanDag.DataFlow

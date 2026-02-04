@@ -1,6 +1,3 @@
-import LeanDag
-
-
 def insert (x : Nat) : List Nat → List Nat
   | [] => [x]
   | y :: ys => if x ≤ y then x :: y :: ys else y :: insert x ys

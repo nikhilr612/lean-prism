@@ -113,6 +113,7 @@ structure TermParserContext where
   binderCache : Std.HashMap FVarId Lsp.Position
   fileUri : String
   text : FileMap
+  position : Lsp.Position
 
 /-! ## Expression Utilities -/
 
