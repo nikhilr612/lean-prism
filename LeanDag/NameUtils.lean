@@ -4,7 +4,6 @@ open Lean Elab
 
 /-! ## Name Filtering -/
 
-/-- Check if pattern is a substring of s by splitting. -/
 private def containsSubstr (s pattern : String) : Bool :=
   (s.splitOn pattern).length > 1
 

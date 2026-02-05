@@ -17,7 +17,6 @@ instance : ToString DisplayStyle where
 
 open Lean.Widget (DiffTag)
 
-/-- Convert from Lean.Widget.DiffTag to generated SubexpressionDiffTag. -/
 def SubexpressionDiffTag.fromWidgetDiffTag : DiffTag → SubexpressionDiffTag
   | .wasChanged => .wasChanged
   | .willChange => .willChange
@@ -26,7 +25,6 @@ def SubexpressionDiffTag.fromWidgetDiffTag : DiffTag → SubexpressionDiffTag
   | .wasInserted => .wasInserted
   | .willInsert => .willInsert
 
-/-- Convert from generated SubexpressionDiffTag to Lean.Widget.DiffTag. -/
 def SubexpressionDiffTag.toWidgetDiffTag : SubexpressionDiffTag → DiffTag
   | .wasChanged => .wasChanged
   | .willChange => .willChange
@@ -40,11 +38,9 @@ instance : Coe SubexpressionDiffTag DiffTag := ⟨SubexpressionDiffTag.toWidgetD
 
 /-! ## Position Conversion Functions -/
 
-/-- Convert from generated LineCharacterPosition to Lsp.Position. -/
 def LineCharacterPosition.toLspPosition (p : LineCharacterPosition) : Lsp.Position :=
   ⟨p.line, p.character⟩
 
-/-- Convert from Lsp.Position to generated LineCharacterPosition. -/
 def LineCharacterPosition.fromLspPosition (p : Lsp.Position) : LineCharacterPosition :=
   ⟨p.line, p.character⟩
 
@@ -63,14 +59,12 @@ partial def AnnotatedTextTree.toPlainText : AnnotatedTextTree → String
   | .append children => String.join (children.toList.map (·.toPlainText))
   | .tag _ content => content.toPlainText
 
-/-- Check if the AnnotatedTextTree is empty. -/
 def AnnotatedTextTree.isEmpty (t : AnnotatedTextTree) : Bool :=
   t.toPlainText.isEmpty
 
 instance : ToString AnnotatedTextTree where
   toString t := t.toPlainText
 
-/-- Allow strings to be used where AnnotatedTextTree is expected. -/
 instance : Coe String AnnotatedTextTree := ⟨AnnotatedTextTree.text⟩
 
 /-! ## GraphNode and GenericDag instances -/
@@ -86,15 +80,12 @@ instance : BEq GenericDag where
 
 /-! ## GenericDag Helper Functions -/
 
-/-- Check if GenericDag is empty. -/
 def GenericDag.isEmpty (dag : GenericDag) : Bool :=
   dag.nodes.isEmpty
 
-/-- Get number of nodes. -/
 def GenericDag.len (dag : GenericDag) : Nat :=
   dag.nodes.size
 
-/-- Get a node by ID. -/
 def GenericDag.get (dag : GenericDag) (id : Nat) : Option GraphNode :=
   dag.nodes.find? (·.id == id)
 

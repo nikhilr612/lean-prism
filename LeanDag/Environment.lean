@@ -11,7 +11,6 @@ Instead of relying on the caller to set up LEAN_PATH and LEAN_SYSROOT via
 
 namespace LeanDag.Environment
 
-/-- Run `lake env printenv VAR` to get an environment variable as Lake would set it. -/
 def lakeEnvVar (varName : String) : IO (Option String) := do
   let output ← IO.Process.output {
     cmd := "lake"
@@ -23,13 +22,11 @@ def lakeEnvVar (varName : String) : IO (Option String) := do
   else
     return none
 
-/-- Discover LEAN_SYSROOT via `lake env printenv`, falling back to Lean.findSysroot. -/
 def discoverSysroot : IO System.FilePath := do
   match ← lakeEnvVar "LEAN_SYSROOT" with
   | some sysroot => pure ⟨sysroot⟩
   | none => Lean.findSysroot
 
-/-- Initialize environment: discover paths via `lake env printenv` if not already set. -/
 def initEnvironment : IO Unit := do
   log! "[LeanDag.Environment] Initializing environment..."
 

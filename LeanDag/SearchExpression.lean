@@ -109,7 +109,6 @@ def findCurrentNodeId (nodes : Array GraphNode) (cursor : Lsp.Position) : Option
 
 /-! ## Binder Cache -/
 
-/-- Cache mapping FVarId to its source position, built once per InfoTree. -/
 abbrev BinderCache := Std.HashMap FVarId Lsp.Position
 
 /-- Build a cache of binder positions by traversing InfoTree once.

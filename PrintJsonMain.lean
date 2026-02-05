@@ -2,36 +2,12 @@ import LeanDag.Elaboration
 import LeanDag.Generator
 import LeanDag.Logging
 
-/-!
-# print-json Binary
 
-A standalone binary that takes a filename and cursor position as arguments
-and outputs the GenericDag JSON to stdout, useful for debugging without
-the full LSP + TCP setup.
-
-## Usage
-
-```
-lake exe print-json [-v] <filename> <line>:<column>
-```
-
-Position format: 1-indexed (editor style). Line 1 is the first line, column 1 is the first character.
-Pass `-v` for verbose logging to stderr.
-
-Example:
-```
-lake exe print-json Demo/Basic.lean 10:5
-lake exe print-json -v Demo/Basic.lean 10:5
-```
-
-The binary will convert from 1-indexed input to 0-indexed LSP positions internally.
--/
 
 open Lean LeanDag
 open LeanDag.Elaboration (ElaborationResult elaborateFile)
 open LeanDag.Generator (DagContext computeDagFromTrees)
 
-/-- Parse a position string in format "line:column" (1-indexed). -/
 def parsePosition (s : String) : Option Lsp.Position := do
   let parts := s.splitOn ":"
   guard (parts.length == 2)
@@ -40,13 +16,11 @@ def parsePosition (s : String) : Option Lsp.Position := do
   guard (line > 0 && col > 0)
   return ⟨line - 1, col - 1⟩
 
-/-- Configuration parsed from command-line arguments. -/
 structure Config where
   filePath : System.FilePath
   position : Lsp.Position
   verbose : Bool := false
 
-/-- Parse command-line arguments. -/
 def parseArgs (args : List String) : Option Config := do
   let verbose := args.contains "-v"
   let rest := args.filter (· != "-v")
@@ -54,7 +28,6 @@ def parseArgs (args : List String) : Option Config := do
   let position ← parsePosition rest[1]!
   return { filePath := rest[0]!, position, verbose }
 
-/-- Convert a file path to a file URI. -/
 def filePathToUri (path : System.FilePath) : IO String := do
   let absPath ← IO.FS.realPath path
   return s!"file://{absPath}"

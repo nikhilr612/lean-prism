@@ -101,7 +101,6 @@ def create (port : UInt16) (serverMode : ServerOperatingMode := .standalone)
   log! s!"[TcpServer] Listening on 127.0.0.1:{port} for {fileUri.getD "unknown file"}"
   return { server, clients, nextId, serverMode, port, fileUri, portRangeMin, portRangeMax, cachedState }
 
-/-- Send a message to a single client. Returns false if send failed. -/
 def sendToClient (client : ClientConnection) (msg : ServerToClientMessage) : IO Bool := do
   let json := Lean.toJson msg
   let line := json.compress ++ "\n"
@@ -134,7 +133,6 @@ def broadcast (srv : TcpServer) (msg : ServerToClientMessage) : IO Unit := do
   -- Update clients list, removing disconnected ones
   srv.clients.set activeClients
 
-/-- Find index of first newline in string, returns none if not found. -/
 def findNewlineIdx (s : String) : Option Nat := Id.run do
   let mut idx := 0
   for c in s.toList do

@@ -1,6 +1,6 @@
-# Lean DAG LSP
+# Lean DAG
 
-**An LSP for Lean4 focused on proof and program state visualisation.**
+**An LSP extension for Lean4 focused on proof and program state visualization.**
 
 Enables [Lean](https://lean-lang.org/) users to wire up a separate info view along diagnostics in their IDE if their IDE does not support an info view.
 
@@ -9,7 +9,7 @@ Types of representations implemented:
 - Showing simple open goals and hypotheses
 - Semantic tableau / tree of a Lean proof written with tactics.
 - Data flow: a view similar to semantic tableau but for term-style code. This may be constructive proofs or just pure functional programming
-- Effect flow: a flow similar to how Aeneas analyzes Rust programs. It computes the forward and backward effects for stateful (or monadic in general) computations.
+- Effect flow: a flow similar to how [Aeneas](https://github.com/AeneasVerif/aeneas) analyzes Rust programs. It computes the forward and backward effects for stateful computations.
 
 The flow views are extensible by users and users can provide custom rules for analyzing specific patterns.
 
@@ -44,7 +44,13 @@ lake build
 
 ## Usage
 
-You can import this without additional dependencies and use it as an LSP but you will need something that can make use of the additional TCP port.
+Print a JSON representation of your proof or program by specifying file and location:
+
+```bash
+lake exe print-json Demo/Sorting.lean 3:15
+```
+
+You can import this project to visualize proofs interactively but you will need something that can make use of the additional TCP port.
 
 If you just want to get started right away and visualize your code, you can use the companion project [`lean-tui`](https://codeberg.org/wvhulle/lean-tui). `lean-tui` is just a front-end that listens on the TCP port and visualizes your proof in the terminal.
 
@@ -52,8 +58,8 @@ Screenshot of setup where the terminal is split into editor and `lean-tui`:
 
 ![Example usage](./screenshot.png)
 
-You are not required to use any editor in particular. In principle you could use VS Code or any other editor. But I recommend NeoVim or Helix.
+You are not required to use any editor in particular. In principle you could use VS Code or any other editor. But I recommend Neovim or Helix.
 
 ## Development
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md).
+See [`./CONTRIBUTING.md`](./CONTRIBUTING.md).
