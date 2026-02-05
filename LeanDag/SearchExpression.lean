@@ -12,6 +12,12 @@ open Lean Elab Server
 
 namespace LeanDag.SearchExpression
 
+/-! ## Pretty-Printing -/
+
+/-- Pretty-print an expression to a string using the given PPContext. -/
+def ppExprStr (ppCtx : PPContext) (e : Expr) : IO String :=
+  return (← ppExprWithInfos ppCtx e).fmt.pretty
+
 /-! ## Term Collection -/
 
 /-- A collected term from the InfoTree with position information. -/
@@ -39,6 +45,20 @@ def collectExprPositions (infoTree : InfoTree) : Array (Expr × Nat) :=
       | none => arr
     | _ => arr
   unsorted.insertionSort fun (_, p1) (_, p2) => p1 < p2
+
+/-- Collect terms and expression positions in a single InfoTree traversal. -/
+def collectTermsAndPositions (infoTree : InfoTree)
+    : Array CollectedTerm × Array (Expr × Nat) :=
+  let (terms, unsorted) := infoTree.foldInfo (init := (#[], #[])) fun ctx info (terms, positions) =>
+    match info with
+    | .ofTermInfo termInfo =>
+      let terms' := terms.push { ctx, termInfo, startPos := info.pos?, endPos := info.tailPos? }
+      let positions' := match info.pos? with
+        | some pos => positions.push (termInfo.expr, pos.byteIdx)
+        | none => positions
+      (terms', positions')
+    | _ => (terms, positions)
+  (terms, unsorted.insertionSort fun (_, p1) (_, p2) => p1 < p2)
 
 /-! ## Outermost Expression Finding -/
 
@@ -68,27 +88,24 @@ private def containsCursor (term : CollectedTerm) (text : FileMap) (cursor : Lsp
 
 /-- Find the outermost expression matching a predicate, containing the cursor position. -/
 def findOutermostTerm (terms : Array CollectedTerm) (text : FileMap) (cursor : Lsp.Position)
-    (ruleApplies : Expr → Bool) : Option CollectedTerm := Id.run do
-  let mut candidates : Array (CollectedTerm × Lsp.Position × Lsp.Position) := #[]
-  for term in terms do
-    if ruleApplies term.termInfo.expr then
-      if let some c := containsCursor term text cursor then
-        candidates := candidates.push c
+    (ruleApplies : Expr → Bool) : Option CollectedTerm :=
+  let candidates := terms.filterMap fun term =>
+    if ruleApplies term.termInfo.expr then containsCursor term text cursor else none
   selectOutermost candidates
 
 /-! ## Current Node Selection -/
 
 /-- Find the current node ID based on cursor position.
     Returns the ID of the last node whose position is at or before the cursor. -/
-def findCurrentNodeId (nodes : Array GraphNode) (cursor : Lsp.Position) : Option Nat := Id.run do
-  let mut bestNode : Option GraphNode := none
-  let mut bestLine : Nat := 0
-  for node in nodes do
+def findCurrentNodeId (nodes : Array GraphNode) (cursor : Lsp.Position) : Option Nat :=
+  let best : Option (Nat × Nat) := nodes.foldl (init := none) fun best node =>
     if node.position.line <= cursor.line then
-      if bestNode.isNone || node.position.line >= bestLine then
-        bestNode := some node
-        bestLine := node.position.line
-  bestNode.map (·.id)
+      match best with
+      | some (_, bestLine) =>
+        if node.position.line >= bestLine then some (node.id, node.position.line) else best
+      | none => some (node.id, node.position.line)
+    else best
+  best.map (·.1)
 
 /-! ## Binder Cache -/
 
@@ -104,6 +121,22 @@ def buildBinderCache (infoTree : InfoTree) (text : FileMap) : BinderCache :=
       info.range?.map (fun r => cache.insert fvarId (text.utf8PosToLspPos r.start)) |>.getD cache
     | _ => cache
 
+/-- Collect terms and binder cache in a single InfoTree traversal. -/
+def collectTermsAndBinders (infoTree : InfoTree) (text : FileMap)
+    : Array CollectedTerm × BinderCache :=
+  infoTree.foldInfo (init := (#[], {})) fun ctx info (terms, cache) =>
+    match info with
+    | .ofTermInfo termInfo =>
+      let terms' := terms.push { ctx, termInfo, startPos := info.pos?, endPos := info.tailPos? }
+      let cache' := if termInfo.isBinder then
+        match termInfo.expr with
+        | .fvar fvarId => info.range?.map (fun r =>
+            cache.insert fvarId (text.utf8PosToLspPos r.start)) |>.getD cache
+        | _ => cache
+      else cache
+      (terms', cache')
+    | _ => (terms, cache)
+
 /-! ## Binding Formatting -/
 
 /-- Determine the binding kind from LocalDecl. -/
@@ -116,8 +149,8 @@ def bindingKindFromDecl (decl : LocalDecl) : BindingKind :=
 /-- Format a local declaration to LocalBinding for the protocol. -/
 def formatLocalBinding (ppCtx : PPContext) (decl : LocalDecl)
     (binderCache : BinderCache := {}) (fileUri : String := "") : IO LocalBinding := do
-  let typeStr := (← ppExprWithInfos ppCtx decl.type).fmt.pretty
-  let valueStr ← decl.value?.mapM fun v => do pure (← ppExprWithInfos ppCtx v).fmt.pretty
+  let typeStr ← ppExprStr ppCtx decl.type
+  let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
   let navLoc := binderCache.get? decl.fvarId |>.map fun pos =>
     { definition := some { uri := fileUri, position := pos } : PreresolvedNavigationTargets }
   return {
@@ -133,13 +166,10 @@ def formatLocalBinding (ppCtx : PPContext) (decl : LocalDecl)
 
 /-- Extract function parameters from LocalContext. -/
 def extractFunctionParams (ppCtx : PPContext) (lctx : LocalContext)
-    (binderCache : BinderCache := {}) (fileUri : String := "") : IO (Array LocalBinding) := do
-  let mut bindings : Array LocalBinding := #[]
-  for decl in lctx do
-    if decl.isAuxDecl || decl.isImplementationDetail then continue
+    (binderCache : BinderCache := {}) (fileUri : String := "") : IO (Array LocalBinding) :=
+  lctx.foldrM (init := #[]) fun decl acc => do
+    if decl.isAuxDecl || decl.isImplementationDetail then return acc
     let binding ← formatLocalBinding ppCtx decl binderCache fileUri
-    if binding.bindingKind == .funParam then
-      bindings := bindings.push binding
-  return bindings
+    if binding.bindingKind == .funParam then return acc.push binding else return acc
 
 end LeanDag.SearchExpression

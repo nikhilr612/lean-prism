@@ -2,6 +2,7 @@ import Lean
 import LeanDag.Protocol
 import LeanDag.Graph
 import LeanDag.NameUtils
+import LeanDag.SearchExpression
 
 /-!
 # Data Flow Decomposition Types
@@ -12,6 +13,7 @@ extracts data flow structure from the expression.
 -/
 
 open Lean Elab Server
+open LeanDag.SearchExpression (ppExprStr)
 
 namespace LeanDag.DataFlow
 
@@ -152,8 +154,8 @@ def bindingKindOf (decl : LocalDecl) : BindingKind :=
 
 def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
     (binderCache : Std.HashMap FVarId Lsp.Position) (fileUri : String) : IO ParsedBinding := do
-  let typeStr := (← ppExprWithInfos ppCtx decl.type).fmt.pretty
-  let valueStr ← decl.value?.mapM fun v => do pure (← ppExprWithInfos ppCtx v).fmt.pretty
+  let typeStr ← ppExprStr ppCtx decl.type
+  let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
   let navLoc := binderCache.get? decl.fvarId |>.map fun pos =>
     { definition := some { uri := fileUri, position := pos } : PreresolvedNavigationTargets }
   pure {
@@ -199,12 +201,12 @@ def isByProofTactic (tacticInfo : Elab.TacticInfo) : Bool :=
   | _ => false
 
 def isTermModeTree (infoTree : InfoTree) : Bool :=
-  let hasByProofTactic := infoTree.foldInfo (init := false) fun _ info acc =>
-    acc || match info with
-    | .ofTacticInfo ti => isByProofTactic ti
-    | _ => false
-  let hasTermInfo := infoTree.foldInfo (init := false) fun _ info acc =>
-    acc || info matches .ofTermInfo _
+  let (hasTermInfo, hasByProofTactic) :=
+    infoTree.foldInfo (init := (false, false)) fun _ info (ht, hp) =>
+      match info with
+      | .ofTermInfo _ => (true, hp)
+      | .ofTacticInfo ti => (ht, hp || isByProofTactic ti)
+      | _ => (ht, hp)
   hasTermInfo && !hasByProofTactic
 
 end LeanDag.DataFlow

@@ -16,7 +16,7 @@ Uses the rule-based decomposition system from `LeanDag.DataFlow.RuleRegistry`.
 
 open Lean Elab Server Meta
 open LeanDag (log getDefinitionName)
-open LeanDag.SearchExpression (CollectedTerm collectTerms findOutermostTerm findCurrentNodeId buildBinderCache)
+open LeanDag.SearchExpression (CollectedTerm collectTerms collectTermsAndBinders findOutermostTerm findCurrentNodeId buildBinderCache ppExprStr)
 open LeanDag.DataFlow
 
 namespace LeanDag.DataFlow
@@ -24,16 +24,9 @@ namespace LeanDag.DataFlow
 /-! # Type Pretty-Printing -/
 
 /-- Pretty-print a type, extracting the return type for function types. -/
-def ppGoalType (ctx : ContextInfo) (ppCtx : PPContext) (ty : Expr) : MetaM String := do
-  match ty with
-  | .forallE name domain body bi =>
-    Meta.withLocalDecl name bi domain fun fvar => do
-      let goalTy := body.instantiate1 fvar
-      let lctx' ← getLCtx
-      let ppCtx' := ctx.toPPContext lctx'
-      pure (← ppExprWithInfos ppCtx' goalTy).fmt.pretty
-  | _ =>
-    pure (← ppExprWithInfos ppCtx ty).fmt.pretty
+def ppGoalType (ctx : ContextInfo) (ty : Expr) : MetaM String :=
+  forallBoundedTelescope ty (some 1) fun _ body => do
+    ppExprStr (ctx.toPPContext (← getLCtx)) body
 
 /-! # ProtoNode to ParsedTermStep Conversion -/
 
@@ -41,11 +34,12 @@ def ppGoalType (ctx : ContextInfo) (ppCtx : PPContext) (ty : Expr) : MetaM Strin
 def protoNodeToStepPure (ctx : ContextInfo) (lctx : LocalContext) (ppCtx : PPContext)
     (bindings : List ParsedBinding) (lspPos : Lsp.Position) (node : ProtoNode)
     (expectedType? : Option Expr) (depth : Nat) : IO ParsedTermStep := do
-  let exprStr ← ctx.runMetaM lctx do pure (← ppExprWithInfos ppCtx node.expr).fmt.pretty
-  let typeStr ← ctx.runMetaM lctx do
-    match expectedType? with
-    | some ty => ppGoalType ctx ppCtx ty
-    | none => ppGoalType ctx ppCtx (← Meta.inferType node.expr)
+  let (exprStr, typeStr) ← ctx.runMetaM lctx do
+    let exprStr ← ppExprStr ppCtx node.expr
+    let typeStr ← match expectedType? with
+      | some ty => ppGoalType ctx ty
+      | none => ppGoalType ctx (← Meta.inferType node.expr)
+    return (exprStr, typeStr)
   return {
     expression := exprStr
     bindings
@@ -87,10 +81,9 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat)
 /-! # Term Info Collection -/
 
 /-- Collect term steps by traversing expressions using rule-based decomposition. Pure version. -/
-def collectTermInfosPure (pctx : TermParserContext) (infoTree : InfoTree)
+def collectTermInfosPure (pctx : TermParserContext) (terms : Array CollectedTerm)
     : IO (List ParsedTermStep) := do
   let rules ← getRules
-  let terms := collectTerms infoTree
 
   log s!"  [collectTermInfosPure] rules.size={rules.size}, terms.size={terms.size}"
 
@@ -138,15 +131,13 @@ def sortByPosition (steps : List ParsedTermStep) : Array ParsedTermStep :=
     (a.position.line == b.position.line && a.position.character < b.position.character)
 
 /-- Deduplicate steps by (position, expression). -/
-def deduplicateSteps (steps : Array ParsedTermStep) : Array ParsedTermStep := Id.run do
-  let mut seen : Std.HashSet (Nat × Nat × String) := {}
-  let mut result : Array ParsedTermStep := #[]
-  for step in steps do
-    let key := (step.position.line, step.position.character, step.expression)
-    if !seen.contains key then
-      seen := seen.insert key
-      result := result.push step
-  return result
+def deduplicateSteps (steps : Array ParsedTermStep) : Array ParsedTermStep :=
+  let (_, result) : Std.HashSet (Nat × Nat × String) × Array ParsedTermStep :=
+    steps.foldl (init := ({}, #[])) fun (seen, result) step =>
+      let key := (step.position.line, step.position.character, step.expression)
+      if seen.contains key then (seen, result)
+      else (seen.insert key, result.push step)
+  result
 
 /-- Build parent relationships for intermediate nodes. -/
 def buildIntermediateNodes (steps : Array ParsedTermStep) : Array IntermediateNode := Id.run do
@@ -216,25 +207,21 @@ def buildIntermediateNodes (steps : Array ParsedTermStep) : Array IntermediateNo
   return nodes
 
 /-- Build child map from intermediate nodes. -/
-def buildChildrenMap (nodes : Array IntermediateNode) : Std.HashMap Nat (Array Nat) := Id.run do
-  let mut childrenMap : Std.HashMap Nat (Array Nat) := {}
-  for idx in [:nodes.size] do
-    if let some pid := nodes[idx]!.parentId then
-      childrenMap := childrenMap.insert pid ((childrenMap.get? pid |>.getD #[]).push idx)
-  return childrenMap
+def buildChildrenMap (nodes : Array IntermediateNode) : Std.HashMap Nat (Array Nat) :=
+  nodes.zipIdx.foldl (init := {}) fun map (node, idx) =>
+    match node.parentId with
+    | some pid => map.insert pid ((map.get? pid |>.getD #[]).push idx)
+    | none => map
 
 /-- Convert intermediate nodes to GraphNodes. -/
 def buildGraphNodes (nodes : Array IntermediateNode) (childrenMap : Std.HashMap Nat (Array Nat))
-    : Array GraphNode := Id.run do
-  let mut graphNodes : Array GraphNode := #[]
-  for idx in [:nodes.size] do
-    let node := nodes[idx]!
+    : Array GraphNode :=
+  nodes.mapIdx fun idx node =>
     let children := childrenMap.get? idx |>.getD #[]
     let edges := children.map fun cid =>
       { target := cid, label := nodes[cid]?.map (·.nodeKind.branchLabel) |>.join
         kind := none, attributes := Json.mkObj [] : GraphEdge }
-    graphNodes := graphNodes.push {
-      id := idx
+    { id := idx
       content := .plain node.expression
       kind := s!"{node.nodeKind}"
       position := node.position
@@ -246,9 +233,7 @@ def buildGraphNodes (nodes : Array IntermediateNode) (childrenMap : Std.HashMap 
         ("expected_type", node.expectedType.getD ""),
         ("is_complete", node.isComplete),
         ("branch_label", node.nodeKind.branchLabel.getD "")
-      ]
-    }
-  return graphNodes
+      ] }
 
 /-- Extract initial context (function parameters) from first node. -/
 def extractInitialContext (nodes : Array IntermediateNode) : Array LocalBinding :=
@@ -290,14 +275,15 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
   log s!"  isTermModeTree={isTermMode}"
   unless isTermMode do return none
 
+  let (terms, binderCache) := collectTermsAndBinders infoTree text
   let pctx : TermParserContext := {
-    binderCache := buildBinderCache infoTree text
+    binderCache
     fileUri
     text
     position
   }
 
-  let steps ← collectTermInfosPure pctx infoTree
+  let steps ← collectTermInfosPure pctx terms
   log s!"  collectTermInfos returned {steps.length} steps"
   if steps.isEmpty then
     log s!"  returning none (no steps)"

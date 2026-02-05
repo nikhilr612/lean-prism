@@ -150,22 +150,21 @@ where
 
 /-! ## Position Assignment -/
 
-def buildChildrenMap (nodes : Array EffectNode) : Std.HashMap Nat (Array Nat) := Id.run do
-  let mut result : Std.HashMap Nat (Array Nat) := {}
-  for h : i in [:nodes.size] do
-    if let some pid := nodes[i].parent then
-      result := result.insert pid ((result.get? pid |>.getD #[]).push i)
-  return result
+def buildChildrenMap (nodes : Array EffectNode) : Std.HashMap Nat (Array Nat) :=
+  nodes.zipIdx.foldl (init := {}) fun map (node, idx) =>
+    match node.parent with
+    | some pid => map.insert pid ((map.get? pid |>.getD #[]).push idx)
+    | none => map
 
-def deduplicatePositions (positions : Array (Expr × Nat)) : Array (Expr × Nat) := Id.run do
-  let mut result : Array (Expr × Nat) := #[]
-  let mut seen : Std.HashSet (Name × Nat) := {}
-  for (e, off) in positions do
-    if let some n := getHeadConstName e then
-      if !seen.contains (n, off) then
-        result := result.push (e, off)
-        seen := seen.insert (n, off)
-  return result
+def deduplicatePositions (positions : Array (Expr × Nat)) : Array (Expr × Nat) :=
+  let (_, result) : Std.HashSet (Name × Nat) × Array (Expr × Nat) :=
+    positions.foldl (init := ({}, #[])) fun (seen, result) (e, off) =>
+      match getHeadConstName e with
+      | some n =>
+        if seen.contains (n, off) then (seen, result)
+        else (seen.insert (n, off), result.push (e, off))
+      | none => (seen, result)
+  result
 
 def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Nat))
     : IO (Array EffectNode) := do

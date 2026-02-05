@@ -7,7 +7,7 @@ import LeanDag.SemanticTableau.Types
 import LeanDag.NameUtils
 
 open Lean Elab Server Lean.Elab
-open LeanDag.SearchExpression (BinderCache buildBinderCache)
+open LeanDag.SearchExpression (BinderCache buildBinderCache ppExprStr)
 
 namespace LeanDag.SemanticTableau.InfoTreeParser
 
@@ -81,13 +81,13 @@ def extractArgsWithTypes (expr : Expr) : MetaM (List ArgumentInfo × List Argume
     let mut explicitArgs := []
     for arg in args do
       let decl ← arg.fvarId!.getDecl
-      let typeStr := (← ppExprWithInfos ppCtx decl.type).fmt.pretty
+      let typeStr ← ppExprStr ppCtx decl.type
       let argInfo : ArgumentInfo := { name := decl.userName.toString, type := typeStr }
       match decl.binderInfo with
       | .instImplicit => instanceArgs := instanceArgs ++ [argInfo]
       | .implicit | .strictImplicit => implicitArgs := implicitArgs ++ [argInfo]
       | .default => explicitArgs := explicitArgs ++ [argInfo]
-    let bodyStr := (← ppExprWithInfos ppCtx body).fmt.pretty
+    let bodyStr ← ppExprStr ppCtx body
     return (instanceArgs, implicitArgs, explicitArgs, bodyStr)
 
 def declarationKind : ConstantInfo → String
@@ -107,10 +107,10 @@ def formatDeclaration (name : Name) (ctx : ContextInfo) (goalDecl : MetavarDecl)
   let sanitizedLctx := goalDecl.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := { ctx.toPPContext sanitizedLctx with
     opts := (ctx.toPPContext goalDecl.lctx).opts.setBool `pp.fullNames true }
-  let nameStr := (← ppExprWithInfos ppCtx (mkConst constInfo.name)).fmt.pretty
+  let nameStr ← ppExprStr ppCtx (mkConst constInfo.name)
   let (instanceArgs, implicitArgs, explicitArgs, typeStr) ← extractArgsWithTypes constInfo.type
   let declBody ← match declType, constInfo.value? with
-    | "def", some expr => pure <| some (← ppExprWithInfos ppCtx expr).fmt.pretty
+    | "def", some expr => some <$> ppExprStr ppCtx expr
     | _, _ => pure none
   return some { name := nameStr, instanceArgs, implicitArgs, explicitArgs, type := typeStr, declarationType := declType, body := declBody }
 
@@ -223,8 +223,8 @@ structure ParserContextWithText extends ParserContext where
 /-- Format a hypothesis directly to ProofContextHypothesis. -/
 def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (binderCache : BinderCache) (fileUri : String)
     : IO LeanDag.ProofContextHypothesis := do
-  let typeStr := (← ppExprWithInfos ppCtx hypDecl.type).fmt.pretty
-  let valueStr ← hypDecl.value?.mapM fun v => do pure (← ppExprWithInfos ppCtx v).fmt.pretty
+  let typeStr ← ppExprStr ppCtx hypDecl.type
+  let valueStr ← hypDecl.value?.mapM fun v => ppExprStr ppCtx v
   let navigationLocations : Option LeanDag.PreresolvedNavigationTargets := match binderCache.get? hypDecl.fvarId with
     | some pos => some { definition := some { uri := fileUri, position := pos } }
     | none => none
@@ -248,7 +248,7 @@ def formatGoalPure (ctx : ContextInfo) (id : MVarId) (binderCache : BinderCache)
     if hypDecl.isAuxDecl || hypDecl.isImplementationDetail then return acc
     let hyp ← formatHypothesis ppCtx hypDecl binderCache fileUri
     return hyp :: acc
-  let typeStr := (← ppExprWithInfos ppCtx decl.type).fmt.pretty
+  let typeStr ← ppExprStr ppCtx decl.type
   let obligation : LeanDag.ProofObligation := {
     type := LeanDag.AnnotatedTextTree.plain typeStr
     username := decl.userName.toString.filterNameOpt
@@ -280,8 +280,10 @@ def computeGoalChangesPure (pctx : ParserContext) (ctx : ContextInfo) (tInfo : E
   let uniqueAfter := goalsAfter.filter (!commonGoals.contains ·)
   uniqueBefore.filterMapM fun goalBefore => do
     let some goalDecl := tInfo.mctxBefore.findDecl? goalBefore | return none
-    let assignedMVars ← ctx.runMetaM goalDecl.lctx (findAssignedMVars goalBefore tInfo.mctxAfter)
-    let hypothesisDependencies ← ctx.runMetaM goalDecl.lctx (findUsedHypotheses goalBefore goalDecl tInfo.mctxAfter)
+    let (assignedMVars, hypothesisDependencies) ← ctx.runMetaM goalDecl.lctx do
+      let assignedMVars ← findAssignedMVars goalBefore tInfo.mctxAfter
+      let hypothesisDependencies ← findUsedHypotheses goalBefore goalDecl tInfo.mctxAfter
+      return (assignedMVars, hypothesisDependencies)
     let some goalBefore ← formatGoalPure ppCtx goalBefore pctx.binderCache pctx.fileUri | return none
     let goalsAfter ← (uniqueAfter.filter assignedMVars.contains).filterMapM fun id =>
       formatGoalPure ppCtx id pctx.binderCache pctx.fileUri

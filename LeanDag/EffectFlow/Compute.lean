@@ -13,7 +13,7 @@ Main entry point for computing effect flow DAGs from monadic Lean code.
 -/
 
 open Lean Elab Server Meta
-open LeanDag.SearchExpression (CollectedTerm collectTerms collectExprPositions findOutermostTerm extractFunctionParams)
+open LeanDag.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr)
 open LeanDag.EffectFlow
 
 namespace LeanDag.EffectFlow
@@ -25,7 +25,7 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
     : IO GraphNode := do
   -- Pretty-print the display expression using the node's local context
   let nodePpCtx := { ppCtx with lctx := node.lctx }
-  let exprStr := (← ppExprWithInfos nodePpCtx node.displayExpr).fmt.pretty
+  let exprStr ← ppExprStr nodePpCtx node.displayExpr
 
   -- Build metadata with Aeneas-style forward/backward interpretations
   -- Priority: use pretty-printed expression if available, else symbolic description
@@ -85,18 +85,19 @@ def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMa
 
   -- Find current node: the last node whose position is at/before cursor
   -- Return node ID, not array index
-  let currentNodeId := Id.run do
-    let mut bestNode : Option EffectNode := none
-    let mut bestLine : Nat := 0
-    for h : i in [:nodes.size] do
-      let node := nodes[i]
-      if let some byteOffset := node.position then
+  let currentNodeId :=
+    let best : Option (Nat × Nat) := nodes.foldl (init := none) fun best node =>
+      match node.position with
+      | some byteOffset =>
         let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
         if lspPos.line <= cursorPosition.line then
-          if bestNode.isNone || lspPos.line >= bestLine then
-            bestNode := some node
-            bestLine := lspPos.line
-    bestNode.map (·.id)
+          match best with
+          | some (_, bestLine) =>
+            if lspPos.line >= bestLine then some (node.id, lspPos.line) else best
+          | none => some (node.id, lspPos.line)
+        else best
+      | none => best
+    best.map (·.1)
 
   log s!"[EffectFlow] --- currentNodeId selection ---"
   log s!"[EffectFlow]   Cursor at line {cursorPosition.line + 1}"
@@ -145,18 +146,19 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
     : IO (Option GenericDag) := do
   let rules ← getRules
 
-  -- Collect terms and find outermost matching expression
-  let terms := collectTerms infoTree
+  -- Collect terms and expression positions in a single traversal
+  let (terms, allPositions) := collectTermsAndPositions infoTree
   let some term := findOutermostTerm terms text position (anyRuleApplies rules ·)
     | return none
 
-  -- Collect all expression positions for position claiming during traversal
-  let allPositions := collectExprPositions infoTree
-
-  -- Analyze the full expression
+  -- Analyze the full expression and infer definition type in one MetaM block
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
-  let nodes ← term.ctx.runMetaM lctx do
-    analyze term.termInfo.expr lctx allPositions
+  let ppCtx := term.ctx.toPPContext lctx
+  let (nodes, definitionType) ← term.ctx.runMetaM lctx do
+    let nodes ← analyze term.termInfo.expr lctx allPositions
+    let ty ← Meta.inferType term.termInfo.expr
+    let tyStr ← ppExprStr ppCtx ty
+    return (nodes, some (AnnotatedTextTree.plain tyStr))
 
   -- DEBUG: Log position assignment results
   log s!"[EffectFlow] ========================================="
@@ -196,17 +198,8 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
   -- Get definition name from InfoTree
   let definitionName := getDefinitionName infoTree
 
-  -- Build the DAG with context
-  let ppCtx := term.ctx.toPPContext lctx
-
   -- Extract initial context (function parameters)
   let initialContext ← extractFunctionParams ppCtx lctx
-
-  -- Get the definition type (the type of the monadic computation)
-  let definitionType ← term.ctx.runMetaM lctx do
-    let ty ← Meta.inferType term.termInfo.expr
-    let tyStr := (← ppExprWithInfos ppCtx ty).fmt.pretty
-    return some (AnnotatedTextTree.plain tyStr)
 
   let dag ← buildEffectDag nodes ppCtx text definitionName definitionType initialContext position
 
