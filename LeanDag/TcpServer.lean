@@ -98,7 +98,7 @@ def create (port : UInt16) (serverMode : ServerOperatingMode := .standalone)
   let clients ← IO.mkRef #[]
   let nextId ← IO.mkRef 0
   let cachedState ← IO.mkRef {}
-  IO.eprintln s!"[TcpServer] Listening on 127.0.0.1:{port} for {fileUri.getD "unknown file"}"
+  log! s!"[TcpServer] Listening on 127.0.0.1:{port} for {fileUri.getD "unknown file"}"
   return { server, clients, nextId, serverMode, port, fileUri, portRangeMin, portRangeMax, cachedState }
 
 /-- Send a message to a single client. Returns false if send failed. -/
@@ -123,14 +123,14 @@ def broadcast (srv : TcpServer) (msg : ServerToClientMessage) : IO Unit := do
         { state with dag := some { uri, position := pos, dag } }
     | _ => state
   let clients ← srv.clients.get
-  IO.eprintln s!"[TcpServer] Broadcasting to {clients.size} clients"
+  log! s!"[TcpServer] Broadcasting to {clients.size} clients"
   let mut activeClients := #[]
   for client in clients do
     if ← sendToClient client msg then
-      IO.eprintln s!"[TcpServer] Sent to client {client.id}"
+      log! s!"[TcpServer] Sent to client {client.id}"
       activeClients := activeClients.push client
     else
-      IO.eprintln s!"[TcpServer] Failed to send to client {client.id}"
+      log! s!"[TcpServer] Failed to send to client {client.id}"
   -- Update clients list, removing disconnected ones
   srv.clients.set activeClients
 
@@ -163,7 +163,7 @@ partial def readLine (client : TCP.Socket.Client) (buffer : String := "") : Asyn
 
 /-- Handle a single client connection. -/
 def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := do
-  IO.eprintln s!"[TcpServer] Client {client.id} connected"
+  log! s!"[TcpServer] Client {client.id} connected"
 
   -- Send Connected message and cached state immediately
   let _ ← IO.asTask do
@@ -177,10 +177,10 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
     -- Send cached state to newly connected client
     let state ← srv.cachedState.get
     if let some info := state.cursor then
-      IO.eprintln s!"[TcpServer] Sending cached cursor to client {client.id}"
+      log! s!"[TcpServer] Sending cached cursor to client {client.id}"
       let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
     if let some cached := state.dag then
-      IO.eprintln s!"[TcpServer] Sending cached DAG to client {client.id}"
+      log! s!"[TcpServer] Sending cached DAG to client {client.id}"
       let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
 
   -- Read loop for commands from client
@@ -188,7 +188,7 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
     let line? ← readLine client.socket
     match line? with
     | none =>
-      IO.eprintln s!"[TcpServer] Client {client.id} disconnected"
+      log! s!"[TcpServer] Client {client.id} disconnected"
       break
     | some line =>
       if !line.isEmpty then
@@ -196,29 +196,29 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
         | .ok cmd =>
           match cmd with
           | .navigate (uri := uri) (position := pos) =>
-            IO.eprintln s!"[TcpServer] Received navigate command from client {client.id}: {uri}:{pos.line}:{pos.character}"
+            log! s!"[TcpServer] Received navigate command from client {client.id}: {uri}:{pos.line}:{pos.character}"
             -- Call the navigate handler if set
             if let some handler ← navigateHandlerRef.get then
               handler uri pos
             else
-              IO.eprintln "[TcpServer] Navigate handler not set"
+              log! "[TcpServer] Navigate handler not set"
           | .getProofDag (uri := uri) (position := pos) (mode := mode) =>
-            IO.eprintln s!"[TcpServer] Received getProofDag command from client {client.id}: {uri}:{pos.line}:{pos.character} mode={mode}"
+            log! s!"[TcpServer] Received getProofDag command from client {client.id}: {uri}:{pos.line}:{pos.character} mode={mode}"
             -- Note: In library mode, this command cannot be directly handled here
             -- because we don't have access to the document context.
             -- The lean-tui client should use its own RPC client instead.
           | .ready =>
-            IO.eprintln s!"[TcpServer] Received ready command from client {client.id}"
+            log! s!"[TcpServer] Received ready command from client {client.id}"
             -- Send cached state to the client
             let state ← srv.cachedState.get
             if let some info := state.cursor then
-              IO.eprintln s!"[TcpServer] Sending cached cursor to ready client {client.id}"
+              log! s!"[TcpServer] Sending cached cursor to ready client {client.id}"
               let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
             if let some cached := state.dag then
-              IO.eprintln s!"[TcpServer] Sending cached DAG to ready client {client.id}"
+              log! s!"[TcpServer] Sending cached DAG to ready client {client.id}"
               let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
         | .error e =>
-          IO.eprintln s!"[TcpServer] Failed to parse command: {e}"
+          log! s!"[TcpServer] Failed to parse command: {e}"
 
   -- Remove client from list
   let clients ← srv.clients.get
@@ -274,26 +274,26 @@ def ensureTuiServer (fileUri : Option String := none) : IO (Option TcpServer) :=
   match ← tuiServerRef.get with
   | some srv => return some srv
   | none =>
-    log "ensureTuiServer: starting TCP server lazily"
+    log! "ensureTuiServer: starting TCP server lazily"
     try
       let (minPort, maxPort) ← getPortRange
       let fileDesc := fileUri.getD "unknown file"
-      log s!"Looking for available port in range {minPort}-{maxPort} for {fileDesc}"
+      log! s!"Looking for available port in range {minPort}-{maxPort} for {fileDesc}"
       match ← TcpServer.createWithAvailablePort minPort maxPort .library fileUri with
       | some srv =>
-        log s!"TCP server created on port {srv.port}"
+        log! s!"TCP server created on port {srv.port}"
         srv.start
         tuiServerRef.set (some srv)
-        log s!"TCP server started on port {srv.port} for {fileDesc}"
-        IO.eprintln s!"[LeanDag] TCP server started on port {srv.port} for {fileDesc}"
+        log! s!"TCP server started on port {srv.port} for {fileDesc}"
+        log! s!"[LeanDag] TCP server started on port {srv.port} for {fileDesc}"
         return some srv
       | none =>
-        log s!"No available port in range {minPort}-{maxPort}"
-        IO.eprintln s!"[LeanDag] No available port in range {minPort}-{maxPort}"
+        log! s!"No available port in range {minPort}-{maxPort}"
+        log! s!"[LeanDag] No available port in range {minPort}-{maxPort}"
         return none
     catch e =>
-      log s!"Failed to start TCP server: {e}"
-      IO.eprintln s!"[LeanDag] Failed to start TCP server: {e}"
+      log! s!"Failed to start TCP server: {e}"
+      log! s!"[LeanDag] Failed to start TCP server: {e}"
       return none
 
 end LeanDag

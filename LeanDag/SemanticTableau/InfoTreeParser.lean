@@ -7,7 +7,7 @@ import LeanDag.SemanticTableau.Types
 import LeanDag.NameUtils
 
 open Lean Elab Server Lean.Elab
-open LeanDag.SearchExpression (BinderCache buildBinderCache ppExprStr)
+open LeanDag.SearchExpression (BinderCache NavigationContext buildBinderCache ppExprStr)
 
 namespace LeanDag.SemanticTableau.InfoTreeParser
 
@@ -126,25 +126,22 @@ def extractConstName (expr : Expr) (lctx : LocalContext) : Option Name := do
     val.getAppFn.consumeMData.constName?
   | _ => none
 
-def findTheoremsInRange (tree : InfoTree) (startPos stopPos : String.Pos.Raw) (ctx : ContextInfo) (goalDecl : MetavarDecl) : MetaM (List TheoremSignature) := do
-  let mut theoremNames : NameSet := {}
-  let mut pos := startPos
-  while pos < stopPos do
-    if let some info ← tree.hoverableInfoAtM? pos then
-      if let .ofTermInfo termInfo := info.info then
-        if let some name := extractConstName termInfo.expr termInfo.lctx then
-          theoremNames := theoremNames.insert name
-    pos := ⟨pos.byteIdx + 3⟩
-  theoremNames.toList.filterMapM fun name => do
-    formatDeclaration (← resolveGlobalConstNoOverloadCore name) ctx goalDecl
-
 def getTheorems (infoTree : InfoTree) (tacticInfo : Elab.TacticInfo) (ctx : ContextInfo) : RequestM (List TheoremSignature) := do
   let some goalDecl := ctx.mctx.findDecl? tacticInfo.goalsBefore.head!
     | throwThe RequestError ⟨.invalidParams, "noGoalDecl"⟩
   let some sub := getTacticSubstring tacticInfo
     | throwThe RequestError ⟨.invalidParams, "noTacticSubstring"⟩
   ctx.runMetaM goalDecl.lctx do
-    findTheoremsInRange infoTree sub.startPos sub.stopPos ctx goalDecl
+    let mut theoremNames : NameSet := {}
+    let mut pos := sub.startPos
+    while pos < sub.stopPos do
+      if let some info ← infoTree.hoverableInfoAtM? pos then
+        if let .ofTermInfo termInfo := info.info then
+          if let some name := extractConstName termInfo.expr termInfo.lctx then
+            theoremNames := theoremNames.insert name
+      pos := ⟨pos.byteIdx + 3⟩
+    theoremNames.toList.filterMapM fun name => do
+      formatDeclaration (← resolveGlobalConstNoOverloadCore name) ctx goalDecl
 
 /-! ## Parsed Proof Types
 
@@ -216,17 +213,20 @@ structure ParserContext where
   fileUri     : String
   mode        : ParserMode := .full
 
+def ParserContext.toNavigationContext (pctx : ParserContext) : NavigationContext :=
+  { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
+
 /-- Extended parser context with FileMap for pure parsing. -/
 structure ParserContextWithText extends ParserContext where
   text : FileMap
 
 /-- Format a hypothesis directly to ProofContextHypothesis. -/
-def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (binderCache : BinderCache) (fileUri : String)
+def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (nav : NavigationContext)
     : IO LeanDag.ProofContextHypothesis := do
   let typeStr ← ppExprStr ppCtx hypDecl.type
   let valueStr ← hypDecl.value?.mapM fun v => ppExprStr ppCtx v
-  let navigationLocations : Option LeanDag.PreresolvedNavigationTargets := match binderCache.get? hypDecl.fvarId with
-    | some pos => some { definition := some { uri := fileUri, position := pos } }
+  let navigationLocations : Option LeanDag.PreresolvedNavigationTargets := match nav.binderCache.get? hypDecl.fvarId with
+    | some pos => some { definition := some { uri := nav.fileUri, position := pos } }
     | none => none
   return {
     name := hypDecl.userName.toString.filterName
@@ -239,14 +239,14 @@ def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (binderCache : Bi
   }
 
 /-- Format goal directly to ParsedGoal with ProofObligation. Pure version. -/
-def formatGoalPure (ctx : ContextInfo) (id : MVarId) (binderCache : BinderCache) (fileUri : String)
+def formatGoalPure (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     : IO (Option ParsedGoal) := do
   let some decl := ctx.mctx.findDecl? id | return none
   let lctx := decl.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := ctx.toPPContext lctx
   let hyps ← lctx.foldrM (init := []) fun hypDecl acc => do
     if hypDecl.isAuxDecl || hypDecl.isImplementationDetail then return acc
-    let hyp ← formatHypothesis ppCtx hypDecl binderCache fileUri
+    let hyp ← formatHypothesis ppCtx hypDecl nav
     return hyp :: acc
   let typeStr ← ppExprStr ppCtx decl.type
   let obligation : LeanDag.ProofObligation := {
@@ -258,9 +258,9 @@ def formatGoalPure (ctx : ContextInfo) (id : MVarId) (binderCache : BinderCache)
   return some { obligation, hypotheses := hyps, mvarId := id }
 
 /-- Format goal directly to ParsedGoal with ProofObligation. -/
-def formatGoal (ctx : ContextInfo) (id : MVarId) (binderCache : BinderCache) (fileUri : String)
+def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     : RequestM ParsedGoal := do
-  let some result ← formatGoalPure ctx id binderCache fileUri
+  let some result ← formatGoalPure ctx id nav
     | throwThe RequestError ⟨.invalidParams, "goalNotFoundInMctx"⟩
   return result
 
@@ -284,9 +284,10 @@ def computeGoalChangesPure (pctx : ParserContext) (ctx : ContextInfo) (tInfo : E
       let assignedMVars ← findAssignedMVars goalBefore tInfo.mctxAfter
       let hypothesisDependencies ← findUsedHypotheses goalBefore goalDecl tInfo.mctxAfter
       return (assignedMVars, hypothesisDependencies)
-    let some goalBefore ← formatGoalPure ppCtx goalBefore pctx.binderCache pctx.fileUri | return none
+    let nav := pctx.toNavigationContext
+    let some goalBefore ← formatGoalPure ppCtx goalBefore nav | return none
     let goalsAfter ← (uniqueAfter.filter assignedMVars.contains).filterMapM fun id =>
-      formatGoalPure ppCtx id pctx.binderCache pctx.fileUri
+      formatGoalPure ppCtx id nav
     return some { hypothesisDependencies, goalBefore, goalsAfter }
 
 def computeGoalChanges (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.TacticInfo)

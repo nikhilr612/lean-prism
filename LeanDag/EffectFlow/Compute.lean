@@ -70,54 +70,6 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
     metadata := metadata
   }
 
-/-! ## DAG Building -/
-
-/-- Build a GenericDag from effect analysis results. -/
-def buildEffectDag (nodes : Array EffectNode) (ppCtx : PPContext) (text : FileMap)
-    (definitionName : Option String) (definitionType : Option AnnotatedTextTree)
-    (initialContext : Array LocalBinding) (cursorPosition : Lsp.Position)
-    : IO GenericDag := do
-  -- Convert all nodes
-  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text
-
-  -- Find root node (first node with no parent) - return node ID, not array index
-  let rootNodeId := (nodes.find? fun n => n.parent.isNone).map (·.id)
-
-  -- Find current node: the last node whose position is at/before cursor
-  -- Return node ID, not array index
-  let currentNodeId :=
-    let best : Option (Nat × Nat) := nodes.foldl (init := none) fun best node =>
-      match node.position with
-      | some byteOffset =>
-        let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
-        if lspPos.line <= cursorPosition.line then
-          match best with
-          | some (_, bestLine) =>
-            if lspPos.line >= bestLine then some (node.id, lspPos.line) else best
-          | none => some (node.id, lspPos.line)
-        else best
-      | none => best
-    best.map (·.1)
-
-  log s!"[EffectFlow] --- currentNodeId selection ---"
-  log s!"[EffectFlow]   Cursor at line {cursorPosition.line + 1}"
-  log s!"[EffectFlow]   Selected currentNodeId: {currentNodeId.map toString |>.getD "none"}"
-  if let some nodeId := currentNodeId then
-    if let some node := nodes.find? (·.id == nodeId) then
-      log s!"[EffectFlow]   Selected node kind: {node.kind}"
-
-  return {
-    displayStyle := .effectflow
-    definitionName := definitionName
-    definitionType := definitionType
-    initialContext := initialContext
-    nodes := graphNodes
-    rootNodeId := rootNodeId
-    currentNodeId := currentNodeId
-    orphans := #[]
-    metadata := Json.mkObj []
-  }
-
 /-! ## Main Entry Point -/
 
 /-- Check if any rule applies to the expression. Pure version. -/
@@ -161,20 +113,20 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
     return (nodes, some (AnnotatedTextTree.plain tyStr))
 
   -- DEBUG: Log position assignment results
-  log s!"[EffectFlow] ========================================="
-  log s!"[EffectFlow] === Position Debug ==="
-  log s!"[EffectFlow] InfoTree positions: {allPositions.size}, Nodes created: {nodes.size}"
+  log! s!"[EffectFlow] ========================================="
+  log! s!"[EffectFlow] === Position Debug ==="
+  log! s!"[EffectFlow] InfoTree positions: {allPositions.size}, Nodes created: {nodes.size}"
 
-  log s!"[EffectFlow] --- InfoTree positions (sorted by line) ---"
+  log! s!"[EffectFlow] --- InfoTree positions (sorted by line) ---"
   for (expr, byteOffset) in allPositions do
     let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
     let headName := match expr.getAppFn with
       | .const n _ => n.toString
       | .fvar id => s!"fvar:{id.name}"
       | other => s!"other:{other.ctorName}"
-    log s!"[EffectFlow]   byte {byteOffset} (line {lspPos.line + 1}): {headName}"
+    log! s!"[EffectFlow]   byte {byteOffset} (line {lspPos.line + 1}): {headName}"
 
-  log s!"[EffectFlow] --- Node position results ---"
+  log! s!"[EffectFlow] --- Node position results ---"
   let nodesWithPos := nodes.filter (·.position.isSome)
   let nodesWithoutPos := nodes.filter (·.position.isNone)
   for node in nodes do
@@ -183,26 +135,49 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
         let lspPos := text.utf8PosToLspPos ⟨p⟩
         s!"line {lspPos.line + 1} (byte {p})"
       | none => "NONE"
-    log s!"[EffectFlow]   Node {node.id} ({node.kind}): pos={posStr}"
+    log! s!"[EffectFlow]   Node {node.id} ({node.kind}): pos={posStr}"
 
-  log s!"[EffectFlow] --- Summary ---"
-  log s!"[EffectFlow]   Nodes with positions: {nodesWithPos.size}/{nodes.size}"
+  log! s!"[EffectFlow] --- Summary ---"
+  log! s!"[EffectFlow]   Nodes with positions: {nodesWithPos.size}/{nodes.size}"
   if nodesWithoutPos.size > 0 then
-    log s!"[EffectFlow]   MISSING positions for: {nodesWithoutPos.map (fun n => s!"{n.id}({n.kind})") |> Array.toList |> String.intercalate ", "}"
-  log s!"[EffectFlow] Cursor: line {position.line + 1}"
-  log s!"[EffectFlow] ========================================="
+    log! s!"[EffectFlow]   MISSING positions for: {nodesWithoutPos.map (fun n => s!"{n.id}({n.kind})") |> Array.toList |> String.intercalate ", "}"
+  log! s!"[EffectFlow] Cursor: line {position.line + 1}"
+  log! s!"[EffectFlow] ========================================="
 
   if nodes.isEmpty then
     return none
 
-  -- Get definition name from InfoTree
   let definitionName := getDefinitionName infoTree
-
-  -- Extract initial context (function parameters)
   let initialContext ← extractFunctionParams ppCtx lctx
+  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text
+  let rootNodeId := (nodes.find? fun n => n.parent.isNone).map (·.id)
+  let currentNodeId :=
+    let best : Option (Nat × Nat) := nodes.foldl (init := none) fun best node =>
+      match node.position with
+      | some byteOffset =>
+        let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
+        if lspPos.line <= position.line then
+          match best with
+          | some (_, bestLine) =>
+            if lspPos.line >= bestLine then some (node.id, lspPos.line) else best
+          | none => some (node.id, lspPos.line)
+        else best
+      | none => best
+    best.map (·.1)
 
-  let dag ← buildEffectDag nodes ppCtx text definitionName definitionType initialContext position
+  log! s!"[EffectFlow] --- currentNodeId selection ---"
+  log! s!"[EffectFlow]   Cursor at line {position.line + 1}"
+  log! s!"[EffectFlow]   Selected currentNodeId: {currentNodeId.map toString |>.getD "none"}"
+  if let some nodeId := currentNodeId then
+    if let some node := nodes.find? (·.id == nodeId) then
+      log! s!"[EffectFlow]   Selected node kind: {node.kind}"
 
-  return some dag
+  return some {
+    displayStyle := .effectflow
+    definitionName, definitionType, initialContext
+    nodes := graphNodes, rootNodeId, currentNodeId
+    orphans := #[]
+    metadata := Json.mkObj []
+  }
 
 end LeanDag.EffectFlow

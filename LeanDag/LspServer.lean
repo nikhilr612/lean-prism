@@ -37,7 +37,7 @@ structure ShowDocumentParams where
 
 /-- Send a showDocument request to the editor. -/
 def sendShowDocument (uri : String) (line : Nat) (character : Nat) : IO Unit := do
-  log s!"sendShowDocument: uri={uri} line={line} char={character}"
+  log! s!"sendShowDocument: uri={uri} line={line} char={character}"
   match ← serverRequestEmitterRef.get with
   | some emitter =>
     let range : Lsp.Range := {
@@ -50,9 +50,9 @@ def sendShowDocument (uri : String) (line : Nat) (character : Nat) : IO Unit := 
       selection := some range
     }
     let _ ← emitter "window/showDocument" (toJson params)
-    log "showDocument request sent"
+    log! "showDocument request sent"
   | none =>
-    log "No server request emitter available"
+    log! "No server request emitter available"
 
 /-! ## RPC Types -/
 
@@ -96,7 +96,7 @@ def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)
     (dag : Option GenericDag) : IO Unit := do
   let kindName := dag.map (fun d => toString d.displayStyle) |>.getD "none"
   let nodeCount := dag.map (·.nodes.size) |>.getD 0
-  log s!"  broadcasting dag ({kindName}): nodes={nodeCount}"
+  log! s!"  broadcasting dag ({kindName}): nodes={nodeCount}"
   srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
 
 /-- Rebroadcast proof DAG at cached cursor position after document changes. -/
@@ -144,7 +144,7 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
     serverRequestEmitterRef.set (some ctx.serverRequestEmitter)
     setNavigateHandler fun navUri navPos => do
       sendShowDocument navUri navPos.line navPos.character
-    log "Captured serverRequestEmitter and set navigate handler"
+    log! "Captured serverRequestEmitter and set navigate handler"
 
   -- Compute and broadcast DAG using cached elaboration
   RequestM.withWaitFindSnapAtPos position fun snap => do

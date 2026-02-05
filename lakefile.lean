@@ -3,7 +3,7 @@ open Lake DSL
 
 package «lean-dag» where
   testDriver := "«lean-dag-unit-tests»"
-
+  -- moreLeanArgs := #["-Dlinter.all=true"] -- only if you want strict linting
 
 @[default_target]
 lean_lib «LeanDag» where

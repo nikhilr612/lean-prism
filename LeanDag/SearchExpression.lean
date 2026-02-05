@@ -137,6 +137,20 @@ def collectTermsAndBinders (infoTree : InfoTree) (text : FileMap)
       (terms', cache')
     | _ => (terms, cache)
 
+/-! ## Per-file Context -/
+
+/-- Per-file context needed by all DAG builders. -/
+structure DagContext where
+  fileMap : FileMap
+  fileUri : String
+
+/-! ## Navigation Context -/
+
+/-- Bundled context for goto-definition navigation on bindings. -/
+structure NavigationContext where
+  binderCache : BinderCache := {}
+  fileUri : String := ""
+
 /-! ## Binding Formatting -/
 
 /-- Determine the binding kind from LocalDecl. -/
@@ -148,11 +162,11 @@ def bindingKindFromDecl (decl : LocalDecl) : BindingKind :=
 
 /-- Format a local declaration to LocalBinding for the protocol. -/
 def formatLocalBinding (ppCtx : PPContext) (decl : LocalDecl)
-    (binderCache : BinderCache := {}) (fileUri : String := "") : IO LocalBinding := do
+    (nav : NavigationContext := {}) : IO LocalBinding := do
   let typeStr ← ppExprStr ppCtx decl.type
   let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
-  let navLoc := binderCache.get? decl.fvarId |>.map fun pos =>
-    { definition := some { uri := fileUri, position := pos } : PreresolvedNavigationTargets }
+  let navLoc := nav.binderCache.get? decl.fvarId |>.map fun pos =>
+    { definition := some { uri := nav.fileUri, position := pos } : PreresolvedNavigationTargets }
   return {
     name := decl.userName.toString
     type := .plain typeStr
@@ -166,10 +180,10 @@ def formatLocalBinding (ppCtx : PPContext) (decl : LocalDecl)
 
 /-- Extract function parameters from LocalContext. -/
 def extractFunctionParams (ppCtx : PPContext) (lctx : LocalContext)
-    (binderCache : BinderCache := {}) (fileUri : String := "") : IO (Array LocalBinding) :=
+    (nav : NavigationContext := {}) : IO (Array LocalBinding) :=
   lctx.foldrM (init := #[]) fun decl acc => do
     if decl.isAuxDecl || decl.isImplementationDetail then return acc
-    let binding ← formatLocalBinding ppCtx decl binderCache fileUri
+    let binding ← formatLocalBinding ppCtx decl nav
     if binding.bindingKind == .funParam then return acc.push binding else return acc
 
 end LeanDag.SearchExpression

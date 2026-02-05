@@ -1,4 +1,5 @@
 import Lean.Util.Path
+import LeanDag.Logging
 
 /-!
 # Environment Discovery
@@ -30,21 +31,21 @@ def discoverSysroot : IO System.FilePath := do
 
 /-- Initialize environment: discover paths via `lake env printenv` if not already set. -/
 def initEnvironment : IO Unit := do
-  IO.eprintln "[LeanDag.Environment] Initializing environment..."
+  log! "[LeanDag.Environment] Initializing environment..."
 
   let existingSysroot ← IO.getEnv "LEAN_SYSROOT"
   let existingLeanPath ← IO.getEnv "LEAN_PATH"
 
   let (sysroot, leanPath) ← match existingSysroot with
     | some _ =>
-      IO.eprintln "[LeanDag.Environment] Using existing environment"
+      log! "[LeanDag.Environment] Using existing environment"
       pure (existingSysroot, existingLeanPath)
     | none =>
-      IO.eprintln "[LeanDag.Environment] Discovering environment via `lake env printenv`..."
+      log! "[LeanDag.Environment] Discovering environment via `lake env printenv`..."
       let discoveredSysroot ← discoverSysroot
       let discoveredPath ← lakeEnvVar "LEAN_PATH"
-      IO.eprintln s!"[LeanDag.Environment] Discovered LEAN_SYSROOT: {discoveredSysroot}"
-      IO.eprintln s!"[LeanDag.Environment] Discovered LEAN_PATH: {discoveredPath}"
+      log! s!"[LeanDag.Environment] Discovered LEAN_SYSROOT: {discoveredSysroot}"
+      log! s!"[LeanDag.Environment] Discovered LEAN_PATH: {discoveredPath}"
       pure (some discoveredSysroot.toString, discoveredPath)
 
   let sp := leanPath.map System.SearchPath.parse |>.getD []
@@ -54,6 +55,6 @@ def initEnvironment : IO Unit := do
   let fullPath := sp ++ [libDir]
 
   Lean.searchPathRef.set fullPath
-  IO.eprintln s!"[LeanDag.Environment] Search path set: {fullPath}"
+  log! s!"[LeanDag.Environment] Search path set: {fullPath}"
 
 end LeanDag.Environment

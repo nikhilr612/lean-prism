@@ -219,9 +219,8 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Na
 /-! ## Entry Point -/
 
 def analyze (e : Expr) (lctx : LocalContext)
-    (allPositions : Array (Expr × Nat) := #[]) (maxDepth : Nat := 100)
-    : MetaM (Array EffectNode) := do
-  let (_, state) ← analyzeExpr e lctx |>.run { maxDepth, allPositions }
+    (allPositions : Array (Expr × Nat) := #[]) : MetaM (Array EffectNode) := do
+  let (_, state) ← analyzeExpr e lctx |>.run { allPositions }
   assignPositions state.nodes allPositions
 
 end LeanDag.EffectFlow

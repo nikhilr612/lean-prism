@@ -21,6 +21,8 @@ open LeanDag.SemanticTableau (GenericDag.buildProof)
 
 namespace LeanDag.Generator
 
+abbrev DagContext := LeanDag.SearchExpression.DagContext
+
 /-- The three kinds of DAG the generator can produce. -/
 inductive DagKind
   | proof
@@ -32,11 +34,6 @@ def classifyTree (tree : InfoTree) : DagKind :=
   if !LeanDag.DataFlow.isTermModeTree tree then .proof
   else if LeanDag.EffectFlow.isEffectfulTree tree then .effectFlow
   else .dataFlow
-
-/-- Per-file context needed by all DAG builders. -/
-structure DagContext where
-  fileMap : FileMap
-  fileUri : String
 
 /-- Classify `tree` and run the matching builder. -/
 def computeDag (tree : InfoTree) (position : Lsp.Position)
@@ -51,7 +48,7 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
   | .effectFlow =>
     LeanDag.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap
   | .dataFlow =>
-    LeanDag.DataFlow.computeFunctionalDagPure tree position ctx.fileMap ctx.fileUri
+    LeanDag.DataFlow.computeFunctionalDagPure tree position ctx
 
 /-- Try each tree in order, returning the first successful DAG. -/
 def computeDagFromTrees (trees : PersistentArray InfoTree)

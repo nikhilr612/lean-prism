@@ -117,6 +117,9 @@ structure TermParserContext where
   text : FileMap
   position : Lsp.Position
 
+def TermParserContext.toNavigationContext (pctx : TermParserContext) : SearchExpression.NavigationContext :=
+  { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
+
 /-! ## Expression Utilities -/
 
 def unwrapMdata : Expr → Expr
@@ -153,11 +156,11 @@ def bindingKindOf (decl : LocalDecl) : BindingKind :=
   | _ => .funParam
 
 def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
-    (binderCache : Std.HashMap FVarId Lsp.Position) (fileUri : String) : IO ParsedBinding := do
+    (nav : SearchExpression.NavigationContext) : IO ParsedBinding := do
   let typeStr ← ppExprStr ppCtx decl.type
   let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
-  let navLoc := binderCache.get? decl.fvarId |>.map fun pos =>
-    { definition := some { uri := fileUri, position := pos } : PreresolvedNavigationTargets }
+  let navLoc := nav.binderCache.get? decl.fvarId |>.map fun pos =>
+    { definition := some { uri := nav.fileUri, position := pos } : PreresolvedNavigationTargets }
   pure {
     fvarId := decl.fvarId
     binding := {
@@ -173,10 +176,10 @@ def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
   }
 
 def formatBindings (ppCtx : PPContext) (lctx : LocalContext)
-    (binderCache : Std.HashMap FVarId Lsp.Position) (fileUri : String) : IO (List ParsedBinding) :=
+    (nav : SearchExpression.NavigationContext) : IO (List ParsedBinding) :=
   lctx.foldrM (init := []) fun decl acc => do
     if decl.isAuxDecl || decl.isImplementationDetail then return acc
-    return (← formatBinding ppCtx decl binderCache fileUri) :: acc
+    return (← formatBinding ppCtx decl nav) :: acc
 
 def bindingsToJson (bindings : Array LocalBinding) : Json :=
   .arr <| bindings.map fun b => Json.mkObj [

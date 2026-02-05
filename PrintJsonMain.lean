@@ -12,14 +12,16 @@ the full LSP + TCP setup.
 ## Usage
 
 ```
-lake exe print-json <filename> <line>:<column>
+lake exe print-json [-v] <filename> <line>:<column>
 ```
 
 Position format: 1-indexed (editor style). Line 1 is the first line, column 1 is the first character.
+Pass `-v` for verbose logging to stderr.
 
 Example:
 ```
 lake exe print-json Demo/Basic.lean 10:5
+lake exe print-json -v Demo/Basic.lean 10:5
 ```
 
 The binary will convert from 1-indexed input to 0-indexed LSP positions internally.
@@ -42,13 +44,15 @@ def parsePosition (s : String) : Option Lsp.Position := do
 structure Config where
   filePath : System.FilePath
   position : Lsp.Position
+  verbose : Bool := false
 
 /-- Parse command-line arguments. -/
 def parseArgs (args : List String) : Option Config := do
-  guard (args.length == 2)
-  let filePath := args[0]!
-  let position ← parsePosition args[1]!
-  return { filePath := filePath, position }
+  let verbose := args.contains "-v"
+  let rest := args.filter (· != "-v")
+  guard (rest.length == 2)
+  let position ← parsePosition rest[1]!
+  return { filePath := rest[0]!, position, verbose }
 
 /-- Convert a file path to a file URI. -/
 def filePathToUri (path : System.FilePath) : IO String := do
@@ -56,10 +60,9 @@ def filePathToUri (path : System.FilePath) : IO String := do
   return s!"file://{absPath}"
 
 def main (args : List String) : IO UInt32 := do
-  LeanDag.logToStderrRef.set true
   match parseArgs args with
   | none =>
-    IO.eprintln "Usage: print-json <filename> <line>:<column>"
+    IO.eprintln "Usage: print-json [-v] <filename> <line>:<column>"
     IO.eprintln ""
     IO.eprintln "Position format: 1-indexed (editor style)"
     IO.eprintln "  Line 1 is the first line"
@@ -69,11 +72,14 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "  lake exe print-json Demo/Basic.lean 10:5"
     return 1
   | some config =>
+    if config.verbose then
+      LeanDag.verboseRef.set true
+      LeanDag.logToStderrRef.set true
     unless (← config.filePath.pathExists) do
       IO.eprintln s!"Error: File not found: {config.filePath}"
       return 1
 
-    IO.eprintln s!"Elaborating {config.filePath}..."
+    log! s!"Elaborating {config.filePath}..."
     let result ← elaborateFile config.filePath config.position
 
     if result.messages.hasErrors then
@@ -83,8 +89,8 @@ def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"  [line {msg.pos.line}, col {msg.pos.column}] {text}"
       return 1
 
-    IO.eprintln s!"Elaboration succeeded. InfoTrees: {result.infoTrees.size}"
-    IO.eprintln s!"Computing DAG at position {config.position.line + 1}:{config.position.character + 1}..."
+    log! s!"Elaboration succeeded. InfoTrees: {result.infoTrees.size}"
+    log! s!"Computing DAG at position {config.position.line + 1}:{config.position.character + 1}..."
 
     let fileUri ← filePathToUri config.filePath
     let ctx : DagContext := { fileMap := result.fileMap, fileUri }
