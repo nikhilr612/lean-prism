@@ -56,7 +56,7 @@ def filePathToUri (path : System.FilePath) : IO String := do
   return s!"file://{absPath}"
 
 def main (args : List String) : IO UInt32 := do
-  LeanDag.enableStderrLogging
+  LeanDag.logToStderrRef.set true
   match parseArgs args with
   | none =>
     IO.eprintln "Usage: print-json <filename> <line>:<column>"

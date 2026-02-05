@@ -94,7 +94,7 @@ This uses the same worker that already has elaboration cached, avoiding redundan
 /-- Broadcast DAG to TUI server with logging. -/
 def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)
     (dag : Option GenericDag) : IO Unit := do
-  let kindName := dag.map (fun d => ToString.toString d.displayStyle) |>.getD "none"
+  let kindName := dag.map (fun d => toString d.displayStyle) |>.getD "none"
   let nodeCount := dag.map (·.nodes.size) |>.getD 0
   log s!"  broadcasting dag ({kindName}): nodes={nodeCount}"
   srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
@@ -172,13 +172,5 @@ builtin_initialize
     fun _ prevTask => do
       let _ ← rebroadcastProofDag
       return prevTask
-
-/-- Entry point for running as a watchdog process (standalone binary mode). -/
-def watchdogMain (args : List String) : IO UInt32 :=
-  Lean.Server.Watchdog.watchdogMain args
-
-/-- Entry point for running as a worker process (standalone binary mode). -/
-def workerMain (opts : Lean.Options := {}) : IO UInt32 :=
-  Lean.Server.FileWorker.workerMain opts
 
 end LeanDag

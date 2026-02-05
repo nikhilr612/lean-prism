@@ -57,12 +57,6 @@ def protoNodeToStepPure (ctx : ContextInfo) (lctx : LocalContext) (ppCtx : PPCon
     isComplete := isCompleteExpr node.expr
   }
 
-/-- Convert a ProtoNode to a ParsedTermStep by enriching with UI information. -/
-def protoNodeToStep (ctx : ContextInfo) (lctx : LocalContext) (ppCtx : PPContext)
-    (bindings : List ParsedBinding) (lspPos : Lsp.Position) (node : ProtoNode)
-    (expectedType? : Option Expr) (depth : Nat) : RequestM ParsedTermStep :=
-  protoNodeToStepPure ctx lctx ppCtx bindings lspPos node expectedType? depth
-
 /-! # Expression Traversal -/
 
 /-- Recursively traverse an expression using rule-based decomposition.
@@ -134,11 +128,6 @@ def collectTermInfosPure (pctx : TermParserContext) (infoTree : InfoTree)
     result := step :: result
 
   return result
-
-/-- Collect term steps by traversing expressions using rule-based decomposition. -/
-def collectTermInfos (pctx : TermParserContext) (infoTree : InfoTree)
-    : RequestM (List ParsedTermStep) :=
-  collectTermInfosPure pctx infoTree
 
 /-! # DAG Construction -/
 
@@ -319,12 +308,5 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
   log s!"  buildDag returned {dag.nodes.size} nodes, initialContext={dag.initialContext.size}"
 
   return some dag
-
-/-- Parse term-mode InfoTree and build GenericDag with dataflow display style. -/
-def computeFunctionalDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
-    : RequestM (Option GenericDag) := do
-  let doc ← RequestM.readDoc
-  let text := doc.meta.text
-  computeFunctionalDagPure snap.infoTree position text doc.meta.uri
 
 end LeanDag.DataFlow

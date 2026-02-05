@@ -50,14 +50,12 @@ def getRules : IO (Array Rule) :=
   rulesRef.get
 
 /-- Find the first matching rule for an expression. -/
-def findRule (e : Expr) : MetaM (Option Rule) := do
-  let rules ← getRules
-  return rules.find? fun r => r.appliesTo e
+def findRule (e : Expr) : MetaM (Option Rule) :=
+  (·.find? fun r => r.appliesTo e) <$> getRules
 
 /-- Find all matching rules for an expression (for debugging). -/
-def findAllRules (e : Expr) : MetaM (Array Rule) := do
-  let rules ← getRules
-  return rules.filter fun r => r.appliesTo e
+def findAllRules (e : Expr) : MetaM (Array Rule) :=
+  (·.filter fun r => r.appliesTo e) <$> getRules
 
 /-- Register a rule. Can be called from `initialize` blocks. -/
 def registerRule (rule : Rule) : IO Unit :=

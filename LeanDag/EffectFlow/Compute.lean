@@ -167,7 +167,7 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
   for (expr, byteOffset) in allPositions do
     let lspPos := text.utf8PosToLspPos ⟨byteOffset⟩
     let headName := match expr.getAppFn with
-      | .const n _ => toString n
+      | .const n _ => n.toString
       | .fvar id => s!"fvar:{id.name}"
       | other => s!"other:{other.ctorName}"
     log s!"[EffectFlow]   byte {byteOffset} (line {lspPos.line + 1}): {headName}"
@@ -211,16 +211,5 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
   let dag ← buildEffectDag nodes ppCtx text definitionName definitionType initialContext position
 
   return some dag
-
-/-- Compute effect flow DAG from a snapshot and position.
-    Returns None if not effectful code or analysis fails.
-
-    Strategy: Find the outermost monadic expression that contains the cursor,
-    analyze it fully, then mark which nodes are at/before cursor position. -/
-def computeEffectFlowDag (snap : Snapshots.Snapshot) (position : Lsp.Position)
-    : RequestM (Option GenericDag) := do
-  let doc ← RequestM.readDoc
-  let text := doc.meta.text
-  computeEffectFlowDagPure snap.infoTree position text
 
 end LeanDag.EffectFlow

@@ -38,5 +38,7 @@ lake exe print-json Demo/Sorting.lean 3:15 | from json | explore
 
 ## Style
 
-No function calls with more than 3 arguments
-Avoid passing bools around to functions with multiple arguments
+- Simplify function calls that take multiple arguments by using the fact that functions like `f: a b -> c` can be written like `a.f b`.
+- Do not create pass-through functions (functions that do not contain any new logic or too simple)
+- No function calls with more than 3 arguments
+- Avoid passing bools around to functions with multiple arguments

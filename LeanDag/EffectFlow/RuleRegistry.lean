@@ -49,14 +49,12 @@ def getRules : IO (Array EffectRule) :=
   rulesRef.get
 
 /-- Find the first matching rule for an expression. -/
-def findRule (e : Expr) : MetaM (Option EffectRule) := do
-  let rules ← getRules
-  return rules.find? fun r => r.appliesTo e
+def findRule (e : Expr) : MetaM (Option EffectRule) :=
+  (·.find? fun r => r.appliesTo e) <$> getRules
 
 /-- Check if any registered rule applies to an expression. -/
-def hasMatchingRule (e : Expr) : IO Bool := do
-  let rules ← getRules
-  return rules.any fun r => r.appliesTo e
+def hasMatchingRule (e : Expr) : IO Bool :=
+  (·.any fun r => r.appliesTo e) <$> getRules
 
 /-- Register a rule. Can be called from `initialize` blocks. -/
 def registerRule (rule : EffectRule) : IO Unit :=

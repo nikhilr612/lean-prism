@@ -11,10 +11,6 @@ initialize logPathRef : IO.Ref String ← do
 /-- Whether to log to stderr instead of file (for CLI tools). -/
 initialize logToStderrRef : IO.Ref Bool ← IO.mkRef false
 
-/-- Enable logging to stderr (call from CLI tools). -/
-def enableStderrLogging : IO Unit :=
-  logToStderrRef.set true
-
 /-- Format milliseconds as HH:MM:SS.mmm (elapsed time since process start). -/
 def formatElapsedTime (ms : Nat) : String :=
   let hours := ms / 3600000

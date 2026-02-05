@@ -16,7 +16,7 @@ into data flow graphs, inspired by semantic tableaux rules for logical connectiv
 - **Rule**: The `Rule` structure and rule construction helpers
 - **RuleRegistry**: Environment extension for rule registration
 - **TermPatterns**: Built-in rules for let, lambda, if, match, etc.
-- **Compute**: Main entry point (`computeFunctionalDag`)
+- **Compute**: Main entry point (`computeFunctionalDagPure`)
 
 ## Usage
 
@@ -27,7 +27,7 @@ import LeanDag.DataFlow
 
 open LeanDag.DataFlow
 
--- The rules are automatically registered and used by computeFunctionalDag
+-- The rules are automatically registered and used by computeFunctionalDagPure
 ```
 
 ### Adding Custom Rules

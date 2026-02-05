@@ -60,8 +60,8 @@ def AnnotatedTextTree.withDiff (t : AnnotatedTextTree) (tag : SubexpressionDiffT
 
 partial def AnnotatedTextTree.toPlainText : AnnotatedTextTree → String
   | .text s => s
-  | .append children => String.join (children.toList.map AnnotatedTextTree.toPlainText)
-  | .tag _ content => AnnotatedTextTree.toPlainText content
+  | .append children => String.join (children.toList.map (·.toPlainText))
+  | .tag _ content => content.toPlainText
 
 /-- Check if the AnnotatedTextTree is empty. -/
 def AnnotatedTextTree.isEmpty (t : AnnotatedTextTree) : Bool :=
