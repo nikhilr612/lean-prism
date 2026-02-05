@@ -4,16 +4,13 @@ import Lean.Server.Watchdog
 import Lean.Server.Requests
 import LeanDag.Protocol
 import LeanDag.TcpServer
-import LeanDag.SemanticTableau
+import LeanDag.Generator
 import LeanDag.Logging
-import LeanDag.DataFlow.Compute
-import LeanDag.EffectFlow.Compute
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
-open LeanDag (getDefinitionName ensureTuiServer)
-open LeanDag.SemanticTableau.InfoTreeParser
-open LeanDag.DataFlow (computeFunctionalDag isTermModeTree)
+open LeanDag (ensureTuiServer)
+open LeanDag.Generator (DagContext)
 
 namespace LeanDag
 
@@ -69,43 +66,30 @@ structure GetProofDagResult where
   version  : Nat := 5
   deriving FromJson, ToJson
 
-/-! ## Proof DAG Computation -/
-
-/-- Compute proof DAG from snapshot. -/
-def computeProofDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
-  let some result ← parseInfoTree snap.infoTree | return none
-  let definitionName := getDefinitionName snap.infoTree
-  return some (LeanDag.SemanticTableau.GenericDag.buildProof result.steps position definitionName)
-
 /-! ## RPC Handler -/
+
+/-- Compute DAG from a snapshot using the shared Generator dispatch. -/
+def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
+  let doc ← RequestM.readDoc
+  let ctx : DagContext := { fileMap := doc.meta.text, fileUri := doc.meta.uri }
+  Generator.computeDag snap.infoTree position ctx
 
 @[server_rpc_method]
 def getProofDag (params : GetProofDagParams) : RequestM (RequestTask GetProofDagResult) := do
   RequestM.withWaitFindSnapAtPos params.position fun snap => do
-    match ← computeProofDag snap params.position with
+    match ← computeDag snap params.position with
     | some dag => return { dag }
     | none => return { dag := { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } }
-
-/-! ## Standalone Binary Support -/
 
 builtin_initialize
   Lean.Server.registerBuiltinRpcProcedure
     `LeanDag.getProofDag GetProofDagParams GetProofDagResult getProofDag
 
-/-! ## Proof DAG Broadcasting
+/-! ## DAG Broadcasting
 
-Chain onto textDocument/hover to compute and broadcast proof DAG to TUI clients.
+Chain onto textDocument/hover to compute and broadcast DAG to TUI clients.
 This uses the same worker that already has elaboration cached, avoiding redundant work.
 -/
-
-/-- Compute DAG by classifying the InfoTree and dispatching to the appropriate handler. -/
-def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
-  if !isTermModeTree snap.infoTree then
-    computeProofDag snap position
-  else if ← EffectFlow.isEffectfulTree snap.infoTree then
-    EffectFlow.computeEffectFlowDag snap position
-  else
-    computeFunctionalDag snap position
 
 /-- Broadcast DAG to TUI server with logging. -/
 def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)

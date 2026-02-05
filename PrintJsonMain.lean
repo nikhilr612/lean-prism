@@ -1,5 +1,5 @@
-import LeanDag.Standalone
-import LeanDag.Protocol
+import LeanDag.Elaboration
+import LeanDag.Generator
 import LeanDag.Logging
 
 /-!
@@ -25,7 +25,9 @@ lake exe print-json Demo/Basic.lean 10:5
 The binary will convert from 1-indexed input to 0-indexed LSP positions internally.
 -/
 
-open Lean LeanDag LeanDag.Standalone
+open Lean LeanDag
+open LeanDag.Elaboration (ElaborationResult elaborateFile)
+open LeanDag.Generator (DagContext computeDagFromTrees)
 
 /-- Parse a position string in format "line:column" (1-indexed). -/
 def parsePosition (s : String) : Option Lsp.Position := do
@@ -33,7 +35,6 @@ def parsePosition (s : String) : Option Lsp.Position := do
   guard (parts.length == 2)
   let line ← parts[0]?.bind String.toNat?
   let col ← parts[1]?.bind String.toNat?
-  -- Convert from 1-indexed (editor) to 0-indexed (LSP)
   guard (line > 0 && col > 0)
   return ⟨line - 1, col - 1⟩
 
@@ -55,7 +56,6 @@ def filePathToUri (path : System.FilePath) : IO String := do
   return s!"file://{absPath}"
 
 def main (args : List String) : IO UInt32 := do
-  -- Enable stderr logging for debug output
   LeanDag.enableStderrLogging
   match parseArgs args with
   | none =>
@@ -69,34 +69,27 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "  lake exe print-json Demo/Basic.lean 10:5"
     return 1
   | some config =>
-    -- Check if file exists
-    let fileExists ← config.filePath.pathExists
-    unless fileExists do
+    unless (← config.filePath.pathExists) do
       IO.eprintln s!"Error: File not found: {config.filePath}"
       return 1
 
     IO.eprintln s!"Elaborating {config.filePath}..."
-
-    -- Elaborate the file
     let result ← elaborateFile config.filePath config.position
 
-    -- Check for errors
-    unless elaborationSucceeded result do
+    if result.messages.hasErrors then
       IO.eprintln "Elaboration failed with errors:"
-      for err in (← getErrors result) do
-        IO.eprintln s!"  {err}"
+      for msg in result.messages.toList.filter (·.severity == .error) do
+        let text ← msg.data.toString
+        IO.eprintln s!"  [line {msg.pos.line}, col {msg.pos.column}] {text}"
       return 1
 
     IO.eprintln s!"Elaboration succeeded. InfoTrees: {result.infoTrees.size}"
     IO.eprintln s!"Computing DAG at position {config.position.line + 1}:{config.position.character + 1}..."
 
-    -- Get file URI
     let fileUri ← filePathToUri config.filePath
-
-    -- Compute the DAG
-    match ← computeDagStandalone result config.position fileUri with
+    let ctx : DagContext := { fileMap := result.fileMap, fileUri }
+    match ← computeDagFromTrees result.infoTrees config.position ctx with
     | some dag =>
-      -- Output JSON to stdout (pretty-printed)
       IO.println (toJson dag).pretty
       return 0
     | none =>

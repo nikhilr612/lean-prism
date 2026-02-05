@@ -132,9 +132,9 @@ def isMonadicExpr (e : Expr) : Bool :=
 /-- Check if an InfoTree contains effectful monadic code.
     Returns true only if there are actual monadic operations (bind, state, throw/catch),
     not just if-then-else or pure which can appear in non-monadic code. -/
-def isEffectfulTree (infoTree : InfoTree) : IO Bool := do
+def isEffectfulTree (infoTree : InfoTree) : Bool :=
   let terms := collectTerms infoTree
-  return terms.any fun t => isMonadicExpr t.termInfo.expr
+  terms.any fun t => isMonadicExpr t.termInfo.expr
 
 /-- Compute effect flow DAG from an InfoTree and position. Pure version.
     Returns None if not effectful code or analysis fails.
