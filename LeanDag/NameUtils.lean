@@ -23,8 +23,9 @@ def String.isSyntheticParamName (s : String) : Bool :=
   let underscorePattern := (s.startsWith "x_" || s.startsWith "a_") && (s.drop 2).all Char.isDigit
   -- Handle Name.num pattern: "x.1", "a.2", etc.
   let dotNumPattern := (s.startsWith "x." || s.startsWith "a.") && (s.drop 2).all Char.isDigit
-  -- Handle hygienic names: use existing isHygienic check
-  underscorePattern || dotNumPattern || s.isHygienic
+  -- Compiler-generated names: "__discr", "__do_lift", etc.
+  let compilerGenerated := s.startsWith "__"
+  underscorePattern || dotNumPattern || compilerGenerated || s.isHygienic
 
 def String.filterName (s : String) : String :=
   if s.isUserVisible then s else ""

@@ -1,5 +1,6 @@
 import Lean
 import LeanDag.EffectFlow.RuleRegistry
+import LeanDag.NameUtils
 
 /-!
 # Built-in Effect Rules
@@ -214,9 +215,11 @@ def monadBindRule : EffectRule where
     let ma := args[args.size - 2]!
     let f := args[args.size - 1]!
 
-    -- Try to extract binding name from lambda
+    -- Try to extract binding name from lambda, filtering out hygienic names
     let bindingLabel := match f with
-      | .lam name _ _ _ => some name.toString
+      | .lam name _ _ _ =>
+        let s := name.eraseMacroScopes.toString
+        if s.isUserVisible && !s.isSyntheticParamName then some s else none
       | _ => none
 
     -- For bind `let x ← ma; ...`:

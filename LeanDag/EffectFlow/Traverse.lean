@@ -166,6 +166,16 @@ def deduplicatePositions (positions : Array (Expr × Nat)) : Array (Expr × Nat)
       | none => (seen, result)
   result
 
+/-- Walk up the parent chain to find the nearest ancestor with an assigned position. -/
+def findAncestorPosition (nodes : Array EffectNode) (idToIdx : Std.HashMap Nat Nat)
+    (node : EffectNode) (fuel : Nat := nodes.size) : Option Nat :=
+  match fuel with
+  | 0 => none
+  | fuel + 1 =>
+    node.position <|> (node.parent >>= idToIdx.get? >>= fun idx =>
+      if h : idx < nodes.size then findAncestorPosition nodes idToIdx nodes[idx] fuel
+      else none)
+
 def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Nat))
     : IO (Array EffectNode) := do
   if nodes.isEmpty then return nodes
@@ -206,6 +216,13 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Na
       -- Enqueue children
       for idx in childrenMap.get? result[nodeIdx]!.id |>.getD #[] do
         queue := queue.push idx
+
+  -- Propagate parent positions to unpositioned children by walking up the parent chain
+  let idToIdx := result.zipIdx.foldl (init := ({} : Std.HashMap Nat Nat)) fun m (node, idx) =>
+    m.insert node.id idx
+  result := result.map fun node =>
+    if node.position.isSome then node
+    else { node with position := findAncestorPosition result idToIdx node }
 
   -- Rebuild children arrays from parent relationships
   return result.map fun node =>

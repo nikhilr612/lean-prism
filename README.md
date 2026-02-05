@@ -9,7 +9,7 @@ Types of representations implemented:
 - Showing simple open goals and hypotheses
 - Semantic tableau / tree of a Lean proof written with tactics.
 - Data flow: a view similar to semantic tableau but for term-style code. This may be constructive proofs or just pure functional programming
-- Effect flow: a flow similar to how [Aeneas](https://github.com/AeneasVerif/aeneas) analyzes Rust programs. It computes the forward and backward effects for stateful computations.
+- Effect flow: decompose monadic computations into forward (what an operation returns) and backward (what state changes are given back) components. Applies to `StateM`, `ExceptT`, and similar effect stacks.
 
 The flow views are extensible by users and users can provide custom rules for analyzing specific patterns.
 
