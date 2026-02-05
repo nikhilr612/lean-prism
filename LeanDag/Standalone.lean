@@ -35,31 +35,37 @@ structure StandaloneConfig where
   filePath : System.FilePath
   position : Lsp.Position
 
-/-- Elaborate a Lean file and return the result with InfoTrees.
-    Based on pattern from Tests/Unit/FunctionalDagTestHarness.lean. -/
-def elaborateFile (filePath : System.FilePath) : IO ElaborationResult := do
-  -- Read file content
+open Lean.Elab in
+/-- Process commands one at a time, stopping once the parser position passes `target`. -/
+partial def processCommandsUntil (target : String.Pos.Raw) : Frontend.FrontendM Unit := do
+  let ps ← Frontend.getParserState
+  if ps.pos > target then return
+  let done ← Frontend.processCommand
+  if done then return
+  processCommandsUntil target
+
+/-- Elaborate a Lean file up to `position` and return the result with InfoTrees. -/
+def elaborateFile (filePath : System.FilePath) (position : Lsp.Position) : IO ElaborationResult := do
   let code ← IO.FS.readFile filePath
-
-  -- Initialize search path from LEAN_PATH environment variable
   Lean.initSearchPath (← Lean.findSysroot)
-
-  -- Create input context
   let inputCtx := Parser.mkInputContext code filePath.toString
-
-  -- Parse the header (import statements) from the code
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
-
-  -- Process the header to create the environment with all imports
   let (env, messages) ← processHeader header {} messages inputCtx
 
-  -- Run the frontend to elaborate the rest of the code
-  let state ← Lean.Elab.IO.processCommands inputCtx parserState (Command.mkState env messages {})
+  let targetPos := inputCtx.fileMap.lspPosToUtf8Pos position
+  let ctx : Frontend.Context := { inputCtx }
+  let initState : Frontend.State := {
+    commandState := Command.mkState env messages {}
+    parserState
+    cmdPos := parserState.pos
+  }
+  let (_, finalState) ←
+    (processCommandsUntil targetPos |>.run ctx).run initState
 
   return {
-    env := state.commandState.env
-    messages := state.commandState.messages
-    infoTrees := state.commandState.infoState.trees
+    env := finalState.commandState.env
+    messages := finalState.commandState.messages
+    infoTrees := finalState.commandState.infoState.trees
     fileMap := inputCtx.fileMap
   }
 

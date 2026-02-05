@@ -78,7 +78,7 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln s!"Elaborating {config.filePath}..."
 
     -- Elaborate the file
-    let result ← elaborateFile config.filePath
+    let result ← elaborateFile config.filePath config.position
 
     -- Check for errors
     unless elaborationSucceeded result do

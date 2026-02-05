@@ -2,7 +2,6 @@ import Lean
 
 namespace LeanDag
 
-/-! ## Logging -/
 
 /-- Cached log file path (computed once). -/
 initialize logPathRef : IO.Ref String ← do
