@@ -1,34 +1,68 @@
-/-! # Monadic Computation Examples
+import LeanDag
 
-These demonstrate functional DAG visualization for do-blocks and let-bindings.
--/
+/-! ## StateM Examples - State Read/Write Effects -/
 
-/-- Safe division returning None for division by zero. -/
-def divide (a b : Nat) : Option Nat :=
-  if b == 0 then none else some (a / b)
+structure Counter where
+  value : Nat
+  operations : Nat
+  deriving Repr
 
-/-- Safe increment returning None for 0. -/
-def safeIncr (n : Nat) : Option Nat :=
-  if n == 0 then none else some (n + 1)
+def increment : StateM Counter Nat := do
+  let s ← get
+  let newValue := s.value + 1
+  set { value := newValue, operations := s.operations + 1 : Counter }
+  pure newValue
 
-/-- A computation demonstrating linear dataflow through let-bindings.
-    This should display as a chain of nodes in the functional DAG. -/
-def computation (a b c : Nat) : Option Nat := do
-  let quotient ← divide a b
-  let incremented ← safeIncr quotient
-  let final ← divide (incremented + c) 2
+def double : StateM Counter Nat := do
+  let s ← get
+  let newValue := s.value * 2
+  set { value := newValue, operations := s.operations + 1 : Counter }
+  pure newValue
+
+def counterSequence : StateM Counter Nat := do
+
+  let v1 ← increment
+  let v2 ← double
+  let v3 ← increment
+  pure (v1 + v2 + v3)
+
+/-! ## ExceptT + StateM - Error Handling with State -/
+
+structure Account where
+  balance : Int
+  deriving Repr
+
+abbrev BankM := ExceptT String (StateM Account)
+
+def deposit (amount : Nat) : BankM Nat := do
+  let s ← get
+  let newBalance := s.balance + amount
+  set { balance := newBalance : Account }
+  pure amount
+
+def withdraw (amount : Nat) : BankM Nat := do
+  let s ← get
+  if s.balance < amount then
+    throw s!"Insufficient funds: {s.balance}"
+  else
+    let newBalance := s.balance - amount
+    set { balance := newBalance : Account }
+    pure amount
+
+def bankingScenario : BankM Int := do
+  let _ ← deposit 100
+  let _ ← withdraw 30
+  let _ ← deposit 50
+  let s ← get
+  pure s.balance
+
+/-! ## Option as a simple effect -/
+
+def safeDivide (x y : Nat) : Option Nat :=
+  if y == 0 then none else some (x / y)
+
+def optionChain (a b c : Nat) : Option Nat := do
+  let quotient ← safeDivide a b
+  let root ← safeDivide quotient 2
+  let final ← safeDivide (root + c) 2
   pure (final * 3)
-
-/-- Another computation with nested calls. -/
-def nestedComputation (x y : Nat) : Option Nat := do
-  let a ← divide x y
-  let b ← divide a (a + 1)
-  let c ← safeIncr (a + b)
-  pure c
-
-/-- Example with explicit let bindings (not monadic). -/
-def pureComputation (n : Nat) : Nat :=
-  let doubled := n * 2
-  let squared := doubled * doubled
-  let final := squared + 1
-  final
