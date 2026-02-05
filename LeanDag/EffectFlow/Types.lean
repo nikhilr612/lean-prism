@@ -5,13 +5,11 @@ import LeanDag.Graph
 /-!
 # Effect Flow Core Types
 
-This module defines the core types for the effect flow decomposition framework,
-inspired by Aeneas's forward/backward function decomposition for monadic programs.
+This module defines the core types for the effect flow decomposition framework.
 
-Each monadic operation (bind, get, put, throw, catch) has a decomposition that
-extracts:
-- Forward interpretation: how the operation computes its result
-- Backward interpretation: how changes propagate back through the environment
+Each monadic operation (bind, get, put, throw, catch) is decomposed into:
+- Return component: what the operation produces as its result
+- Effect component: what state changes are given back to the environment
 -/
 
 open Lean
@@ -39,9 +37,9 @@ def StateEffect.toString : StateEffect → String
 /-- Result of analyzing an expression for effects.
     Used by rules to return the decomposition of an effectful expression.
 
-    Based on Aeneas's forward/backward function decomposition:
-    - Forward: computes the "pure" result of the operation
-    - Backward: returns values that need to be "given back" when borrows end -/
+    Return/effect decomposition of a monadic operation:
+    - Return: what the operation produces as its result
+    - Effect: what state changes are given back to the environment -/
 structure AnalyzeResult where
   /-- Node kind (e.g., "stateRead", "effectBind") -/
   kind : String
@@ -49,15 +47,15 @@ structure AnalyzeResult where
   children : Array (Expr × String × Option String) := #[]  -- (expr, edgeKind, edgeLabel)
   /-- Expression to display as node content (overrides default of showing full expr) -/
   displayExpr : Option Expr := none
-  /-- Forward output expression - what the operation returns (e.g., state for get, () for set) -/
+  /-- Return expression - what the operation produces (e.g., state for get, () for set) -/
   forwardOutput : Option Expr := none
-  /-- Backward/given-back expression - what's returned when effect ends (e.g., new state for set) -/
+  /-- Effect expression - what state changes are given back (e.g., new state for set) -/
   givenBack : Option Expr := none
   /-- Type of state effect -/
   stateEffect : StateEffect := .none
-  /-- Symbolic forward description (used when no concrete expression) -/
+  /-- Symbolic return description (used when no concrete expression) -/
   forwardDesc : String := ""
-  /-- Symbolic backward description (used when no concrete expression) -/
+  /-- Symbolic effect description (used when no concrete expression) -/
   backwardDesc : String := ""
   /-- Additional metadata key-value pairs -/
   extraMetadata : List (String × String) := []
@@ -68,8 +66,8 @@ structure AnalyzeResult where
 /-- A rule for analyzing effectful expressions.
 
 Like DataFlow rules, but specialized for monadic effect analysis.
-Each rule handles a specific monadic pattern and extracts forward/backward
-interpretations.
+Each rule handles a specific monadic pattern and extracts return/effect
+decompositions.
 
 - `name`: Unique identifier for this rule
 - `priority`: Higher priority rules are checked first (default: 100)

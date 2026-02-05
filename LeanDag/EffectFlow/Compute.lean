@@ -27,22 +27,17 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
   let nodePpCtx := { ppCtx with lctx := node.lctx }
   let exprStr ← ppExprStr nodePpCtx node.displayExpr
 
-  -- Build metadata with Aeneas-style forward/backward interpretations
-  -- Priority: use pretty-printed expression if available, else symbolic description
   let fwdStr := if node.forwardOutput.isEmpty then node.forwardDesc else node.forwardOutput
   let bwdStr := if node.givenBack.isEmpty then node.backwardDesc else node.givenBack
 
   let baseMetadata : List (String × Json) := [
-    -- Main forward/backward for display
     ("forward", Json.str fwdStr),
     ("backward", Json.str bwdStr),
-    -- Additional Aeneas-style metadata
     ("stateEffect", Json.str node.stateEffect),
     ("forwardOutput", Json.str node.forwardOutput),
     ("givenBack", Json.str node.givenBack),
     ("forwardDesc", Json.str node.forwardDesc),
     ("backwardDesc", Json.str node.backwardDesc),
-    -- Whether this node came from unfolding a function definition
     ("fromUnfolding", Json.bool node.fromUnfolding)
   ]
   let extraMetadata := node.extraMetadata.map fun (k, v) => (k, Json.str v)

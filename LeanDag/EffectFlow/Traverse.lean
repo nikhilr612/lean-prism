@@ -8,7 +8,7 @@ import LeanDag.Logging
 # Effect Flow Expression Traversal
 
 Analyzes expressions for monadic effects using registered rules.
-Produces `EffectNode`s with forward/backward interpretations.
+Produces `EffectNode`s with return/effect decompositions.
 -/
 
 open Lean Meta

@@ -18,7 +18,7 @@ def myRule : LeanDag.EffectFlow.EffectRule where
   priority := 85
   appliesTo e := e.isAppOf ``myMonadOp
   analyze e lctx := do
-    return some { kind := "custom", forward := "...", backward := "..." }
+    return some { kind := "custom", forwardDesc := "...", backwardDesc := "..." }
 
 initialize LeanDag.EffectFlow.registerRule myRule
 ```

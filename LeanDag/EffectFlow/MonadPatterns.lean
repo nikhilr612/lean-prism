@@ -122,18 +122,15 @@ def isIfThenElse (e : Expr) : Bool :=
 
 /-! ## Built-in Rules
 
-These rules implement Aeneas-style forward/backward decomposition:
-- Forward: what the operation returns (the "pure" result)
-- Backward/GivenBack: what's returned when the effect ends (state updates, etc.)
-
-Reference: Aeneas paper (ICFP 2022) - "Rust Verification by Functional Translation"
+These rules implement return/effect decomposition for monadic operations:
+- Return: what the operation produces as its result
+- Effect (GivenBack): what state changes are given back to the environment
 -/
 
 /-- Rule for state get operations: `get` / `StateT.get`
 
-    Aeneas semantics:
-    - Forward: returns the current state s
-    - Backward: identity (read-only, nothing given back)
+    - Return: the current state s
+    - Effect: identity (read-only, nothing given back)
 -/
 def stateGetRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.stateGet
@@ -143,15 +140,14 @@ def stateGetRule : EffectRule where
     return some {
       kind := "stateRead"
       stateEffect := .read
-      forwardDesc := "λs. (s, s)"  -- Returns state, state unchanged
-      backwardDesc := "identity"   -- No value given back (read-only)
+      forwardDesc := "λs. (s, s)"
+      backwardDesc := "identity"
     }
 
 /-- Rule for state set operations: `set v` / `StateT.set v`
 
-    Aeneas semantics:
-    - Forward: returns () (unit)
-    - Backward: returns the new state value v (what's "given back")
+    - Return: () (unit)
+    - Effect: the new state value v (given back)
 -/
 def statePutRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.statePut
@@ -160,22 +156,20 @@ def statePutRule : EffectRule where
   analyze e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    -- The value being set is the last argument
     let valueExpr := if args.size > 0 then some args[args.size - 1]! else none
     return some {
       kind := "stateWrite"
       stateEffect := .write
-      forwardOutput := none        -- Returns () - unit
-      givenBack := valueExpr       -- The new state value
-      forwardDesc := "λs. ((), v)" -- Returns unit, new state is v
-      backwardDesc := "v"          -- Given back value is the new state
+      forwardOutput := none
+      givenBack := valueExpr
+      forwardDesc := "λs. ((), v)"
+      backwardDesc := "v"
     }
 
 /-- Rule for state modify operations: `modify f`
 
-    Aeneas semantics:
-    - Forward: returns () (unit)
-    - Backward: returns f (the modifier function that transforms state)
+    - Return: () (unit)
+    - Effect: f (the modifier function that transforms state)
 -/
 def stateModifyRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.stateModify
@@ -184,22 +178,20 @@ def stateModifyRule : EffectRule where
   analyze e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    -- The modifier function is the last argument
     let fExpr := if args.size > 0 then some args[args.size - 1]! else none
     return some {
       kind := "stateModify"
       stateEffect := .modify
-      forwardOutput := none        -- Returns () - unit
-      givenBack := fExpr           -- The modifier function
-      forwardDesc := "λs. ((), f s)" -- Returns unit, applies f to state
-      backwardDesc := "f"          -- The modifier function
+      forwardOutput := none
+      givenBack := fExpr
+      forwardDesc := "λs. ((), f s)"
+      backwardDesc := "f"
     }
 
 /-- Rule for monadic bind: `ma >>= f` or `do x ← ma; ...`
 
-    Aeneas semantics:
-    - Forward: sequences forward functions
-    - Backward: composes backward functions in reverse order
+    - Return: sequences the return values of sub-operations
+    - Effect: composes state effects in reverse order
 -/
 def monadBindRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.bind
@@ -208,8 +200,6 @@ def monadBindRule : EffectRule where
   analyze e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    -- Bind typically has args: [monad type args..., ma, f]
-    -- We need at least 2 args for ma and f
     if args.size < 2 then return none
 
     let ma := args[args.size - 2]!
@@ -222,30 +212,24 @@ def monadBindRule : EffectRule where
         if s.isUserVisible && !s.isSyntheticParamName then some s else none
       | _ => none
 
-    -- For bind `let x ← ma; ...`:
-    -- Display just ma (e.g., "increment"), not the whole bind expression
-    -- Forward: what ma produces (the value bound to x)
-    -- Backward: would require analyzing inside ma - not available for opaque calls
-
     return some {
       kind := "effectBind"
-      stateEffect := .none  -- Bind itself doesn't have a direct state effect
+      stateEffect := .none
       children := #[
         (ma, "data_flow", none),
-        (f, "continuation", bindingLabel)  -- Use continuation edge for the "what happens next"
+        (f, "continuation", bindingLabel)
       ]
-      displayExpr := some ma  -- Show just ma, not the whole bind
-      forwardOutput := some ma  -- Forward: what ma produces
-      givenBack := none  -- Can't compute without analyzing inside ma
+      displayExpr := some ma
+      forwardOutput := some ma
+      givenBack := none
       forwardDesc := ""
       backwardDesc := ""
     }
 
 /-- Rule for throw/error: `throw e`
 
-    Aeneas semantics:
-    - Forward: returns Err e (error case)
-    - Backward: ⊥ (bottom - unreachable, no value given back on error path)
+    - Return: Err e (error case)
+    - Effect: ⊥ (bottom - unreachable, no value given back on error path)
 -/
 def throwRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.throw
@@ -254,22 +238,20 @@ def throwRule : EffectRule where
   analyze e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    -- The error value is the last argument
     let errExpr := if args.size > 0 then some args[args.size - 1]! else none
     return some {
       kind := "effectThrow"
       stateEffect := .error
-      forwardOutput := errExpr     -- The error value
-      givenBack := none            -- No value given back (error diverges)
-      forwardDesc := "λs. Err e"   -- Returns error
-      backwardDesc := "⊥"          -- Bottom - unreachable
+      forwardOutput := errExpr
+      givenBack := none
+      forwardDesc := "λs. Err e"
+      backwardDesc := "⊥"
     }
 
 /-- Rule for catch/tryCatch: `tryCatch ma handler`
 
-    Aeneas semantics:
-    - Forward: tries ma, on error applies handler
-    - Backward: combines backward functions based on execution path
+    - Return: tries ma, on error applies handler
+    - Effect: combines state effects based on execution path
 -/
 def catchRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.catch
@@ -278,7 +260,6 @@ def catchRule : EffectRule where
   analyze e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    -- tryCatch typically has args: [type args..., ma, handler]
     if args.size < 2 then return none
 
     let ma := args[args.size - 2]!
@@ -286,7 +267,7 @@ def catchRule : EffectRule where
 
     return some {
       kind := "effectCatch"
-      stateEffect := .none  -- Catch itself doesn't have a direct state effect
+      stateEffect := .none
       children := #[
         (ma, "control_flow", some "try"),
         (handler, "error_propagation", some "catch")
@@ -297,9 +278,8 @@ def catchRule : EffectRule where
 
 /-- Rule for pure/return: `pure a`
 
-    Aeneas semantics:
-    - Forward: returns the value a wrapped in Ok
-    - Backward: identity (pure has no effects to undo)
+    - Return: the value a wrapped in Ok
+    - Effect: identity (pure has no effects)
 -/
 def pureRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.pure
@@ -308,15 +288,14 @@ def pureRule : EffectRule where
   analyze e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    -- The value being returned is the last argument
     let valueExpr := if args.size > 0 then some args[args.size - 1]! else none
     return some {
       kind := "effectReturn"
       stateEffect := .none
-      forwardOutput := valueExpr   -- The pure value
-      givenBack := none            -- No effect to undo
-      forwardDesc := "λs. (Ok v, s)" -- Returns value, state unchanged
-      backwardDesc := "identity"   -- No effect
+      forwardOutput := valueExpr
+      givenBack := none
+      forwardDesc := "λs. (Ok v, s)"
+      backwardDesc := "identity"
     }
 
 /-- Rule for if-then-else: `if cond then thenBranch else elseBranch`
@@ -330,11 +309,7 @@ def ifThenElseRule : EffectRule where
   analyze e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    -- ite/dite args: [α, (Decidable), cond, thenBranch, elseBranch]
-    -- or for dite: [α, cond, thenBranch, elseBranch] with different structure
     if args.size < 3 then return none
-
-    -- Find the then and else branches (last two args)
     let thenBranch := args[args.size - 2]!
     let elseBranch := args[args.size - 1]!
 
