@@ -282,8 +282,7 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
       displayStyle := .dataflow
       nodes := graphNodes
       rootNodeId := if graphNodes.isEmpty then none else some 0
-      currentNodeId := graphNodes.toList.zipIdx.findSome? fun (gn, idx) =>
-        if gn.position.line <= position.line then some idx else none
+      currentNodeId := findCurrentNodeId graphNodes position
       initialContext := extractInitialContext intermediateNodes
       definitionName
       definitionType := dedupedSteps[0]?.bind (·.expectedType) |>.map .plain
