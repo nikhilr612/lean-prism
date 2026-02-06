@@ -38,8 +38,8 @@ def StateEffect.toString : StateEffect → String
     Used by rules to return the decomposition of an effectful expression.
 
     Return/effect decomposition of a monadic operation:
-    - Return: what the operation produces as its result
-    - Effect: what state changes are given back to the environment -/
+    - Forward: what the operation produces as its result
+    - Backward: what state changes are given back to the environment -/
 structure AnalyzeResult where
   /-- Node kind (e.g., "stateRead", "effectBind") -/
   kind : String
@@ -47,16 +47,12 @@ structure AnalyzeResult where
   children : Array (Expr × String × Option String) := #[]  -- (expr, edgeKind, edgeLabel)
   /-- Expression to display as node content (overrides default of showing full expr) -/
   displayExpr : Option Expr := none
-  /-- Return expression - what the operation produces (e.g., state for get, () for set) -/
-  forwardOutput : Option Expr := none
-  /-- Effect expression - what state changes are given back (e.g., new state for set) -/
-  givenBack : Option Expr := none
   /-- Type of state effect -/
   stateEffect : StateEffect := .none
-  /-- Symbolic return description (used when no concrete expression) -/
-  forwardDesc : String := ""
-  /-- Symbolic effect description (used when no concrete expression) -/
-  backwardDesc : String := ""
+  /-- What the operation returns (e.g., "s" for get, "()" for set) -/
+  forward : String := ""
+  /-- What state effect it has (e.g., new state value for set) -/
+  backward : String := ""
   /-- Additional metadata key-value pairs -/
   extraMetadata : List (String × String) := []
   deriving Inhabited
@@ -90,25 +86,6 @@ structure EffectRule where
 /-- Compare rules by priority (higher first). -/
 def EffectRule.compareByPriority (r1 r2 : EffectRule) : Ordering :=
   compare r2.priority r1.priority
-
-/-! ## Rule Construction Helpers -/
-
-/-- Create a simple effect rule that produces a leaf node (no children). -/
-def EffectRule.leaf (name : Name) (priority : Nat := 100)
-    (appliesTo : Expr → Bool)
-    (analyze : Expr → LocalContext → MetaM (Option (String × Option Expr × Option Expr × StateEffect))) : EffectRule :=
-  { name, priority, appliesTo
-    analyze := fun e lctx => do
-      match ← analyze e lctx with
-      | some (kind, fwdOut, givenBack, effect) =>
-        return some { kind, forwardOutput := fwdOut, givenBack, stateEffect := effect }
-      | none => return none }
-
-/-- Create an effect rule with explicit children. -/
-def EffectRule.withChildren (name : Name) (priority : Nat := 100)
-    (appliesTo : Expr → Bool)
-    (analyze : Expr → LocalContext → MetaM (Option AnalyzeResult)) : EffectRule :=
-  { name, priority, appliesTo, analyze }
 
 /-! ## Metadata Helpers -/
 

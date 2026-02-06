@@ -27,17 +27,10 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
   let nodePpCtx := { ppCtx with lctx := node.lctx }
   let exprStr ← ppExprStr nodePpCtx node.displayExpr
 
-  let fwdStr := if node.forwardOutput.isEmpty then node.forwardDesc else node.forwardOutput
-  let bwdStr := if node.givenBack.isEmpty then node.backwardDesc else node.givenBack
-
   let baseMetadata : List (String × Json) := [
-    ("forward", Json.str fwdStr),
-    ("backward", Json.str bwdStr),
+    ("forward", Json.str node.forward),
+    ("backward", Json.str node.backward),
     ("stateEffect", Json.str node.stateEffect),
-    ("forwardOutput", Json.str node.forwardOutput),
-    ("givenBack", Json.str node.givenBack),
-    ("forwardDesc", Json.str node.forwardDesc),
-    ("backwardDesc", Json.str node.backwardDesc),
     ("fromUnfolding", Json.bool node.fromUnfolding)
   ]
   let extraMetadata := node.extraMetadata.map fun (k, v) => (k, Json.str v)

@@ -7,7 +7,7 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | "--worker" :: _ =>
     IO.eprintln "[LeanDag] Starting as worker"
-    Lean.Server.FileWorker.workerMain
+    Lean.Server.FileWorker.workerMain {}
   | _ =>
     IO.eprintln "[LeanDag] Starting as watchdog"
     Lean.Server.Watchdog.watchdogMain args

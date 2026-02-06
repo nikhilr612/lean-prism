@@ -24,11 +24,9 @@ structure EffectNode where
   displayExpr : Expr
   lctx : LocalContext
   kind : String
-  forwardOutput : String := ""
-  givenBack : String := ""
+  forward : String := ""
+  backward : String := ""
   stateEffect : String := "none"
-  forwardDesc : String := ""
-  backwardDesc : String := ""
   position : Option Nat := none
   children : Array (Nat × String × Option String) := #[]
   parent : Option Nat := none
@@ -54,11 +52,6 @@ def getHeadConstName (e : Expr) : Option Name :=
   match e.getAppFn with
   | .const n _ => some n
   | _ => none
-
-def ppOptExpr (lctx : LocalContext) (e? : Option Expr) : MetaM String := do
-  match e? with
-  | some expr => withLCtx lctx (← getLocalInstances) do pure (toString (← Meta.ppExpr expr))
-  | none => pure ""
 
 /-! ## Traversal -/
 
@@ -90,10 +83,9 @@ where
 
     let node : EffectNode := {
       id := nodeId, expr := e, displayExpr := result.displayExpr.getD e, lctx, kind := result.kind
-      forwardOutput := ← ppOptExpr lctx result.forwardOutput
-      givenBack := ← ppOptExpr lctx result.givenBack
+      forward := result.forward
+      backward := result.backward
       stateEffect := result.stateEffect.toString
-      forwardDesc := result.forwardDesc, backwardDesc := result.backwardDesc
       children := childInfos, parent := parentId, depth := state.depth
       fromUnfolding := state.inUnfolding, extraMetadata := result.extraMetadata
     }

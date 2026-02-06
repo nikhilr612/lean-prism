@@ -129,8 +129,8 @@ These rules implement return/effect decomposition for monadic operations:
 
 /-- Rule for state get operations: `get` / `StateT.get`
 
-    - Return: the current state s
-    - Effect: identity (read-only, nothing given back)
+    - Forward: the current state s
+    - Backward: (read-only, no state change)
 -/
 def stateGetRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.stateGet
@@ -140,58 +140,62 @@ def stateGetRule : EffectRule where
     return some {
       kind := "stateRead"
       stateEffect := .read
-      forwardDesc := "λs. (s, s)"
-      backwardDesc := "identity"
+      forward := "s"
+      backward := ""
     }
 
 /-- Rule for state set operations: `set v` / `StateT.set v`
 
-    - Return: () (unit)
-    - Effect: the new state value v (given back)
+    - Forward: () (unit)
+    - Backward: the new state value v
 -/
 def statePutRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.statePut
   priority := 100
   appliesTo := isStatePut
-  analyze e _ := do
+  analyze e lctx := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    let valueExpr := if args.size > 0 then some args[args.size - 1]! else none
+    let valueStr ← if args.size > 0 then
+      let valueExpr := args[args.size - 1]!
+      withLCtx lctx (← getLocalInstances) do
+        pure (toString (← Meta.ppExpr valueExpr))
+    else pure ""
     return some {
       kind := "stateWrite"
       stateEffect := .write
-      forwardOutput := none
-      givenBack := valueExpr
-      forwardDesc := "λs. ((), v)"
-      backwardDesc := "v"
+      forward := "()"
+      backward := valueStr
     }
 
 /-- Rule for state modify operations: `modify f`
 
-    - Return: () (unit)
-    - Effect: f (the modifier function that transforms state)
+    - Forward: () (unit)
+    - Backward: f (the modifier function that transforms state)
 -/
 def stateModifyRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.stateModify
   priority := 100
   appliesTo := isStateModify
-  analyze e _ := do
+  analyze e lctx := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    let fExpr := if args.size > 0 then some args[args.size - 1]! else none
+    let fStr ← if args.size > 0 then
+      let fExpr := args[args.size - 1]!
+      withLCtx lctx (← getLocalInstances) do
+        pure (toString (← Meta.ppExpr fExpr))
+    else pure ""
     return some {
       kind := "stateModify"
       stateEffect := .modify
-      forwardOutput := none
-      givenBack := fExpr
-      forwardDesc := "λs. ((), f s)"
-      backwardDesc := "f"
+      forward := "()"
+      backward := fStr
     }
 
 /-- Rule for monadic bind: `ma >>= f` or `do x ← ma; ...`
 
-    - Return: sequences the return values of sub-operations
-    - Effect: composes state effects in reverse order
+    - Forward: sequences the return values of sub-operations
+    - Backward: composes state effects in reverse order
 -/
 def monadBindRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.bind
@@ -220,38 +224,38 @@ def monadBindRule : EffectRule where
         (f, "continuation", bindingLabel)
       ]
       displayExpr := some ma
-      forwardOutput := some ma
-      givenBack := none
-      forwardDesc := ""
-      backwardDesc := ""
+      forward := ""
+      backward := ""
     }
 
 /-- Rule for throw/error: `throw e`
 
-    - Return: Err e (error case)
-    - Effect: ⊥ (bottom - unreachable, no value given back on error path)
+    - Forward: the error value e
+    - Backward: (error path, no state change)
 -/
 def throwRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.throw
   priority := 100
   appliesTo := isThrow
-  analyze e _ := do
+  analyze e lctx := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    let errExpr := if args.size > 0 then some args[args.size - 1]! else none
+    let errStr ← if args.size > 0 then
+      let errExpr := args[args.size - 1]!
+      withLCtx lctx (← getLocalInstances) do
+        pure (toString (← Meta.ppExpr errExpr))
+    else pure ""
     return some {
       kind := "effectThrow"
       stateEffect := .error
-      forwardOutput := errExpr
-      givenBack := none
-      forwardDesc := "λs. Err e"
-      backwardDesc := "⊥"
+      forward := errStr
+      backward := ""
     }
 
 /-- Rule for catch/tryCatch: `tryCatch ma handler`
 
-    - Return: tries ma, on error applies handler
-    - Effect: combines state effects based on execution path
+    - Forward: tries ma, on error applies handler
+    - Backward: combines state effects based on execution path
 -/
 def catchRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.catch
@@ -272,30 +276,32 @@ def catchRule : EffectRule where
         (ma, "control_flow", some "try"),
         (handler, "error_propagation", some "catch")
       ]
-      forwardDesc := "match fwd_ma with Ok x => x | Err e => fwd_h e"
-      backwardDesc := "match path with Ok => bwd_ma | Err => bwd_h"
+      forward := ""
+      backward := ""
     }
 
 /-- Rule for pure/return: `pure a`
 
-    - Return: the value a wrapped in Ok
-    - Effect: identity (pure has no effects)
+    - Forward: the value a
+    - Backward: (pure, no state change)
 -/
 def pureRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.pure
   priority := 80  -- Lower priority so bind matches first
   appliesTo := isPure
-  analyze e _ := do
+  analyze e lctx := do
     let e := unwrapMdata e
     let args := e.getAppArgs
-    let valueExpr := if args.size > 0 then some args[args.size - 1]! else none
+    let valueStr ← if args.size > 0 then
+      let valueExpr := args[args.size - 1]!
+      withLCtx lctx (← getLocalInstances) do
+        pure (toString (← Meta.ppExpr valueExpr))
+    else pure ""
     return some {
       kind := "effectReturn"
       stateEffect := .none
-      forwardOutput := valueExpr
-      givenBack := none
-      forwardDesc := "λs. (Ok v, s)"
-      backwardDesc := "identity"
+      forward := valueStr
+      backward := ""
     }
 
 /-- Rule for if-then-else: `if cond then thenBranch else elseBranch`
@@ -320,8 +326,8 @@ def ifThenElseRule : EffectRule where
         (thenBranch, "control_flow", some "then"),
         (elseBranch, "control_flow", some "else")
       ]
-      forwardDesc := "if cond then ... else ..."
-      backwardDesc := ""
+      forward := ""
+      backward := ""
     }
 
 /-! ## Rule Registration -/
