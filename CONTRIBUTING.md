@@ -4,6 +4,20 @@ An info view is a [proof assistant](https://en.wikipedia.org/wiki/Proof_assistan
 
 This project goes _a bit further_ and exposes an additional TCP port. This bi-directional TCP server connection exposes data about the proof / program state that can be used to **visualize your code**.
 
+## Tests
+
+Tests are supposed to break when you write them because of the bug you are trying to debug. If nothing breaks, but you are application has a bug, your test logic is wrong.
+
+Run all unit tests with:
+
+```lean
+lake test
+```
+
+Pay attention to the test assertions and check if they are actually relevant. They should not only test implementation-specific logic but primarily focus on what is shown to the user in the UI. When in doubt, on what the user can see, have a look at the source code of [`lean-tui`](https://codeberg.org/wvhulle/lean-tui)
+
+Normally, integration tests are not requires to be run. They may take too long and offer little benefit at this stage (unless you change LSP-related code).
+
 ## How Does It Work?
 
 All the logic is build around a custom RPC server method. Lean allows users to specify user-space RPC server methods with an attribute.
@@ -42,3 +56,5 @@ lake exe print-json -v Demo/Sorting.lean 3:15 | from json | explore
 - Do not create pass-through functions (functions that do not contain any new logic or too simple)
 - No function calls with more than 3 arguments
 - Avoid passing bools around to functions with multiple arguments
+- Do not create section headers using block comments
+- Do not add redundant comments and strictly use good variable and function naming instead of comments
