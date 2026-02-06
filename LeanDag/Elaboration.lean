@@ -4,20 +4,23 @@ import Lean.Elab.Import
 /-!
 # Standalone Elaboration
 
-Partial file elaboration for the `print-json` CLI.  Processes commands
-only up to the cursor position so declarations after the cursor are
-skipped.
+Elaboration utilities for the `print-json` CLI and tests.
 -/
 
 open Lean Elab
 
 namespace LeanDag.Elaboration
 
-/-- Result of elaborating a file. -/
+/-- Result of elaborating source code. -/
 structure ElaborationResult where
+  env : Environment
   messages : MessageLog
   infoTrees : PersistentArray InfoTree
   fileMap : FileMap
+
+/-- Check if elaboration succeeded (no errors). -/
+def ElaborationResult.succeeded (result : ElaborationResult) : Bool :=
+  !result.messages.hasErrors
 
 open Lean.Elab in
 /-- Process commands one at a time, stopping once the parser position passes `target`. -/
@@ -47,8 +50,23 @@ def elaborateFile (filePath : System.FilePath) (position : Lsp.Position) : IO El
     (processCommandsUntil targetPos |>.run ctx).run initState
 
   return {
+    env := finalState.commandState.env
     messages := finalState.commandState.messages
     infoTrees := finalState.commandState.infoState.trees
+    fileMap := inputCtx.fileMap
+  }
+
+/-- Elaborate Lean source code from a string. -/
+def elaborateCode (code : String) (fileName : String := "<input>") : IO ElaborationResult := do
+  Lean.initSearchPath (← Lean.findSysroot)
+  let inputCtx := Parser.mkInputContext code fileName
+  let (header, parserState, messages) ← Parser.parseHeader inputCtx
+  let (env, messages) ← processHeader header {} messages inputCtx
+  let state ← Lean.Elab.IO.processCommands inputCtx parserState (Command.mkState env messages {})
+  return {
+    env := state.commandState.env
+    messages := state.commandState.messages
+    infoTrees := state.commandState.infoState.trees
     fileMap := inputCtx.fileMap
   }
 

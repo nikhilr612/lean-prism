@@ -1,12 +1,12 @@
 import Lean
 import Lean.Data.Lsp.Ipc
 import LeanDag
-import Tests.LspClient
-import Tests.Harness
+import Tests.Integration.LspClient
+import Tests.Assertions
 
 namespace Tests.Integration.Unicode
 
-open Lean Lsp Ipc JsonRpc LeanDag Tests.LspClient Tests.Harness
+open Lean Lsp Ipc JsonRpc LeanDag Tests.Integration.LspClient Tests.Assertions
 
 def unicodeFile : System.FilePath := testProjectPath / "Unicode.lean"
 

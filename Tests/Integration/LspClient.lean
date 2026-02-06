@@ -2,7 +2,7 @@ import Lean
 import Lean.Data.Lsp.Ipc
 import LeanDag
 
-namespace Tests.LspClient
+namespace Tests.Integration.LspClient
 
 open Lean Lsp Ipc JsonRpc IO LeanDag
 
@@ -116,4 +116,4 @@ def getCompleteProofDagAt (uri : String) (sessionId : UInt64) (line col : Nat) (
   | .ok dag => return some dag
   | .error _ => return none
 
-end Tests.LspClient
+end Tests.Integration.LspClient

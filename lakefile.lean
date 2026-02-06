@@ -31,7 +31,7 @@ target «protocol-schema» pkg : System.FilePath := do
 
 /-- Unit tests - no external dependencies -/
 lean_lib «Tests.Unit» where
-  globs := #[.submodules `Tests.Unit]
+  globs := #[.one `Tests.Assertions, .submodules `Tests.Unit]
 
 /-- Run unit tests only (fast, no external dependencies) -/
 lean_exe «lean-dag-unit-tests» where
@@ -40,7 +40,7 @@ lean_exe «lean-dag-unit-tests» where
 
 /-- Integration tests - require lean-dag binary -/
 lean_lib «Tests.Integration» where
-  globs := #[.submodules `Tests.Integration]
+  globs := #[.one `Tests.Assertions, .submodules `Tests.Integration]
 
 /-- Run integration tests only (requires lean-dag binary) -/
 lean_exe «lean-dag-integration-tests» where
@@ -48,15 +48,6 @@ lean_exe «lean-dag-integration-tests» where
   supportInterpreter := true
   extraDepTargets := #[`«lean-dag-bin»]
 
-/-- All tests -/
-lean_lib «Tests» where
-  globs := #[.one `Tests.Harness, .one `Tests.LspClient, .submodules `Tests.Unit, .submodules `Tests.Integration]
-
-/-- Run all tests -/
-lean_exe «lean-dag-tests» where
-  root := `Tests.Main
-  supportInterpreter := true
-  extraDepTargets := #[`«lean-dag-bin»]
 
 
 /-! ## Executables -/

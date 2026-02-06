@@ -1,5 +1,6 @@
 import Lean
 import LeanDag.Protocol
+import LeanDag.Elaboration
 import LeanDag.DataFlow.Compute
 import LeanDag.DataFlow.Types
 import LeanDag.DataFlow.TermPatterns
@@ -18,10 +19,13 @@ Shared classification and dispatch for computing a `GenericDag` from an
 open Lean Elab Server
 open LeanDag.SemanticTableau.InfoTreeParser (parseInfoTreePure)
 open LeanDag.SemanticTableau (GenericDag.buildProof)
+open LeanDag.Elaboration (ElaborationResult elaborateCode)
 
 namespace LeanDag.Generator
 
 abbrev DagContext := LeanDag.SearchExpression.DagContext
+
+/-! ## Classification -/
 
 /-- The three kinds of DAG the generator can produce. -/
 inductive DagKind
@@ -57,5 +61,14 @@ def computeDagFromTrees (trees : PersistentArray InfoTree)
     let dag ← computeDag tree position ctx
     if dag.isSome then return dag
   return none
+
+/-- Elaborate code and compute DAG at a given position. -/
+def elaborateAndComputeDag (code : String) (line col : Nat)
+    (fileName : String := "<input>") : IO (Option GenericDag) := do
+  let result ← elaborateCode code fileName
+  if !result.succeeded then return none
+  let position : Lsp.Position := ⟨line, col⟩
+  let ctx : DagContext := { fileMap := result.fileMap, fileUri := s!"file://{fileName}" }
+  computeDagFromTrees result.infoTrees position ctx
 
 end LeanDag.Generator

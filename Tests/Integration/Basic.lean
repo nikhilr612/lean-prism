@@ -1,11 +1,11 @@
 import Lean
 import Lean.Data.Lsp.Ipc
-import Tests.LspClient
-import Tests.Harness
+import Tests.Integration.LspClient
+import Tests.Assertions
 
 namespace Tests.Integration.Basic
 
-open Lean Lsp Ipc JsonRpc Tests.LspClient Tests.Harness
+open Lean Lsp Ipc JsonRpc Tests.Integration.LspClient Tests.Assertions
 
 def basicLeanFile : System.FilePath := testProjectPath / "Simple.lean"
 
