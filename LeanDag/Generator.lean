@@ -47,8 +47,9 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
     let some r ← parseInfoTree tree ctx.fileMap ctx.fileUri
       | return none
     if r.steps.isEmpty then return none
-    let name := LeanDag.getDefinitionName tree
-    return some (GenericDag.buildProof r.steps position name)
+    let name := LeanDag.getBlockName tree
+    let kind := LeanDag.getBlockKind tree
+    return some (GenericDag.buildProof r.steps position name kind)
   | .effectFlow =>
     LeanDag.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap
   | .dataFlow =>

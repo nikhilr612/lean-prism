@@ -39,9 +39,9 @@ def String.filterNameOpt (s : String) : Option String :=
 
 namespace LeanDag
 
-/-- Extract the definition name from the InfoTree by finding the enclosing command.
+/-- Extract the block name from the InfoTree by finding the enclosing command.
     Uses the same pattern as Lean's DocumentSymbol handler. -/
-def getDefinitionName (tree : InfoTree) : Option String :=
+def getBlockName (tree : InfoTree) : Option String :=
   let names := tree.collectNodesBottomUp fun _ctx i _cs acc =>
     match i with
     | .ofCommandInfo ci =>
@@ -50,5 +50,17 @@ def getDefinitionName (tree : InfoTree) : Option String :=
       if id.isAnonymous then acc else id.toString :: acc
     | _ => acc
   names.head?
+
+/-- Extract the block kind (theorem, lemma, def, etc.) from the InfoTree.
+    Returns the keyword of the enclosing command declaration. -/
+def getBlockKind (tree : InfoTree) : Option String :=
+  let kinds := tree.collectNodesBottomUp fun _ctx i _cs acc =>
+    match i with
+    | .ofCommandInfo ci =>
+      let keyword := ci.stx.getArg 0
+      let atomVal := keyword.getAtomVal
+      if atomVal.isEmpty then acc else atomVal :: acc
+    | _ => acc
+  kinds.head?
 
 end LeanDag

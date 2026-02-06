@@ -6,6 +6,7 @@ import LeanDag.NameUtils
 import LeanDag.EffectFlow.Traverse
 
 open Lean Elab Server Meta
+open LeanDag (getBlockName getBlockKind)
 open LeanDag.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr)
 open LeanDag.EffectFlow
 
@@ -76,9 +77,10 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
   let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text
   return some {
     displayStyle := .effectflow
-    definitionName := getDefinitionName infoTree
-    definitionType
-    initialContext := ← extractFunctionParams ppCtx lctx
+    blockName := getBlockName infoTree
+    blockKind := getBlockKind infoTree
+    blockOutput := definitionType
+    blockInput := ← extractFunctionParams ppCtx lctx
     nodes := graphNodes
     rootNodeId := (nodes.find? fun n => n.parent.isNone).map (·.id)
     currentNodeId := findCurrentNode nodes position text

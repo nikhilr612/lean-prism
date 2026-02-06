@@ -345,27 +345,31 @@
     "GenericDag": {
       "type": "object",
       "description": "Unified DAG representation that can express proof trees, data flow graphs, and effect flow graphs. The display_style field determines which TUI mode renders this DAG and how to interpret the metadata.",
-      "x-field-order": ["display_style", "definition_name", "definition_type", "initial_context", "nodes", "root_node_id", "current_node_id", "orphans", "metadata"],
+      "x-field-order": ["display_style", "block_name", "block_kind", "block_output", "block_input", "nodes", "root_node_id", "current_node_id", "orphans", "metadata"],
       "properties": {
         "display_style": {
           "$ref": "#/$defs/DisplayStyle",
           "description": "Which display mode should render this DAG."
         },
-        "definition_name": {
+        "block_name": {
           "type": "string",
-          "description": "The fully qualified name of the definition being visualized."
+          "description": "The name of the code block being visualized (e.g., the theorem or definition name)."
         },
-        "definition_type": {
+        "block_kind": {
+          "type": "string",
+          "description": "The kind of code block (theorem, lemma, def, example, instance, etc.)."
+        },
+        "block_output": {
           "$ref": "#/$defs/AnnotatedTextTree",
-          "description": "The type/signature of the definition."
+          "description": "The output type/signature of the code block."
         },
-        "initial_context": {
+        "block_input": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/LocalBinding"
           },
           "default": [],
-          "description": "Initial hypotheses (for proof mode) or bindings (for term-mode) available at the start."
+          "description": "Input hypotheses (for proof mode) or bindings (for term-mode) available at the start."
         },
         "nodes": {
           "type": "array",

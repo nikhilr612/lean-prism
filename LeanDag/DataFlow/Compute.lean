@@ -7,7 +7,7 @@ import LeanDag.Logging
 import LeanDag.DataFlow.Types
 
 open Lean Elab Server Meta
-open LeanDag (getDefinitionName)
+open LeanDag (getBlockName getBlockKind)
 open LeanDag.SearchExpression (CollectedTerm DagContext collectTermsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
 open LeanDag.DataFlow
 
@@ -135,9 +135,10 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     displayStyle := .dataflow, nodes := graphNodes, metadata := Json.mkObj [],
     rootNodeId := if graphNodes.isEmpty then none else some 0,
     currentNodeId := findCurrentNodeId graphNodes position,
-    initialContext := extractInitialContext bindings,
-    definitionName := getDefinitionName infoTree,
-    definitionType := ppNodes[0]?.map (·.expectedType) |>.map .plain,
+    blockInput := extractInitialContext bindings,
+    blockName := getBlockName infoTree,
+    blockKind := getBlockKind infoTree,
+    blockOutput := ppNodes[0]?.map (·.expectedType) |>.map .plain,
     orphans := #[]
   }
 

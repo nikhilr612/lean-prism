@@ -9,10 +9,11 @@ namespace LeanDag.SemanticTableau
 
 open LeanDag.SemanticTableau.InfoTreeParser
 open LeanDag.SemanticTableau (TacticProofState.diffBefore TacticProofState.diffAfter)
-open LeanDag (getDefinitionName)
+open LeanDag (getBlockName getBlockKind)
 
 def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
-    (definitionName : Option String := none) : GenericDag :=
+    (blockName : Option String := none)
+    (blockKind : Option String := none) : GenericDag :=
   if steps.isEmpty then { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } else
   let stepsArray := steps.toArray
   let goalToProducer : Std.HashMap String Nat := Id.run do
@@ -105,8 +106,9 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     rootNodeId := root
     orphans := orphans
     currentNodeId := currentNodeId
-    definitionName := definitionName
-    definitionType := none
+    blockName := blockName
+    blockKind := blockKind
+    blockOutput := none
     metadata := Json.mkObj [] }
 
 end LeanDag.SemanticTableau
