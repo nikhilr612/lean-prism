@@ -2,21 +2,11 @@ import Lean
 import Std.Data.HashMap
 import LeanDag.EffectFlow.Types
 import LeanDag.EffectFlow.MonadPatterns
-import LeanDag.Logging
-
-/-!
-# Effect Flow Expression Traversal
-
-Analyzes expressions for monadic effects using registered rules.
-Produces `EffectNode`s with return/effect decompositions.
--/
 
 open Lean Meta
 open LeanDag.EffectFlow
 
 namespace LeanDag.EffectFlow
-
-/-! ## Types -/
 
 structure EffectNode where
   id : Nat
@@ -46,14 +36,10 @@ structure TraverseState where
 
 abbrev TraverseM := StateT TraverseState MetaM
 
-/-! ## Helpers -/
-
 def getHeadConstName (e : Expr) : Option Name :=
   match e.getAppFn with
   | .const n _ => some n
   | _ => none
-
-/-! ## Traversal -/
 
 partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat := none)
     : TraverseM (Option Nat) := do
@@ -140,8 +126,6 @@ where
     | .mdata _ inner => analyzeExpr inner lctx parentId
     | _ => return none
 
-/-! ## Position Assignment -/
-
 def buildChildrenMap (nodes : Array EffectNode) : Std.HashMap Nat (Array Nat) :=
   nodes.zipIdx.foldl (init := {}) fun map (node, idx) =>
     match node.parent with
@@ -158,7 +142,6 @@ def deduplicatePositions (positions : Array (Expr × Nat)) : Array (Expr × Nat)
       | none => (seen, result)
   result
 
-/-- Walk up the parent chain to find the nearest ancestor with an assigned position. -/
 def findAncestorPosition (nodes : Array EffectNode) (idToIdx : Std.HashMap Nat Nat)
     (node : EffectNode) (fuel : Nat := nodes.size) : Option Nat :=
   match fuel with
@@ -176,7 +159,6 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Na
   let childrenMap := buildChildrenMap nodes
   let some rootIdx := nodes.findIdx? (·.parent.isNone) | return nodes
 
-  -- BFS to assign positions in tree order
   let mut result := nodes
   let mut claimed : Std.HashSet Nat := {}
   let mut occurrences : Std.HashMap Name Nat := {}
@@ -191,32 +173,24 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Na
 
     if nodeIdx < result.size then
       let node := result[nodeIdx]!
-
-      -- Skip unfolded nodes, try to assign position otherwise
       if !node.fromUnfolding then
         if let some name := getHeadConstName node.displayExpr then
           let occIdx := occurrences.get? name |>.getD 0
           occurrences := occurrences.insert name (occIdx + 1)
-
-          -- Find nth unclaimed position for this name
           let matching := positions.filter fun (e, off) =>
             getHeadConstName e == some name && !claimed.contains off
           if let some (_, offset) := matching[occIdx]? then
             result := result.set! nodeIdx { node with position := some offset }
             claimed := claimed.insert offset
-
-      -- Enqueue children
       for idx in childrenMap.get? result[nodeIdx]!.id |>.getD #[] do
         queue := queue.push idx
 
-  -- Propagate parent positions to unpositioned children by walking up the parent chain
   let idToIdx := result.zipIdx.foldl (init := ({} : Std.HashMap Nat Nat)) fun m (node, idx) =>
     m.insert node.id idx
   result := result.map fun node =>
     if node.position.isSome then node
     else { node with position := findAncestorPosition result idToIdx node }
 
-  -- Rebuild children arrays from parent relationships
   return result.map fun node =>
     let childIds := childrenMap.get? node.id |>.getD #[] |>.filterMap fun idx =>
       if idx < result.size then
@@ -224,8 +198,6 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Na
         if node.children.any (·.1 == childId) then none else some (childId, "dataFlow", none)
       else none
     { node with children := node.children ++ childIds }
-
-/-! ## Entry Point -/
 
 def analyze (e : Expr) (lctx : LocalContext)
     (allPositions : Array (Expr × Nat) := #[]) : MetaM (Array EffectNode) := do

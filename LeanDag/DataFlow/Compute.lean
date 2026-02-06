@@ -6,200 +6,139 @@ import LeanDag.SearchExpression
 import LeanDag.Logging
 import LeanDag.DataFlow.Types
 
-/-!
-# Functional DAG Computation
-
-Main entry point for computing functional DAGs from term-mode Lean code.
-Uses the rule-based decomposition system from `LeanDag.DataFlow.Types`.
--/
-
 open Lean Elab Server Meta
 open LeanDag (getDefinitionName)
-open LeanDag.SearchExpression (CollectedTerm DagContext collectTerms collectTermsAndBinders findOutermostTerm findCurrentNodeId buildBinderCache ppExprStr)
+open LeanDag.SearchExpression (CollectedTerm DagContext collectTermsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
 open LeanDag.DataFlow
 
 namespace LeanDag.DataFlow
 
-/-! # Type Pretty-Printing -/
-
-/-- Pretty-print a type, extracting the return type for function types. -/
-def ppGoalType (ctx : ContextInfo) (ty : Expr) : MetaM String :=
-  forallBoundedTelescope ty (some 1) fun _ body => do
-    ppExprStr (ctx.toPPContext (← getLCtx)) body
-
-/-! # Expression Traversal -/
-
 private def maxTraverseDepth : Nat := 20
 
-/-- Result of traversing an expression: (node, depth, absolute parent index, enclosing binders). -/
-abbrev TraversalResult := List (RuleNode × Nat × Option Nat × Array EnclosingBinder)
+structure TraversedNode where
+  node : RuleNode
+  depth : Nat
+  parentIdx : Option Nat
+  binders : Array EnclosingBinder
 
-/-- Recursively traverse an expression using rule-based decomposition.
-    Returns a list of (RuleNode, depth, absoluteParentIndex, enclosingBinders) tuples.
-    The baseOffset is used to convert relative parentIndex to absolute.
-    The inheritedParent is used to connect the root node of this traversal to its parent.
-    The enclosingBinders are lambda parameters from outer scopes needed for pretty-printing. -/
+abbrev TraversalResult := List TraversedNode
+
+private def toAbsoluteParent (node : RuleNode) (baseOffset : Nat) (inheritedParent : Option Nat) : Option Nat :=
+  node.parentIndex.map (· + baseOffset) |>.orElse fun _ => inheritedParent
+
 partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOffset : Nat)
-    (inheritedParent : Option Nat := none) (enclosingBinders : Array EnclosingBinder := #[])
+    (inheritedParent : Option Nat := none) (binders : Array EnclosingBinder := #[])
     : MetaM TraversalResult := do
   if depth >= maxTraverseDepth then return []
+  let some rule ← registry.findRule e | return []
+  let some result ← rule.run e lctx | return []
 
-  match ← registry.findRule e with
-  | some rule =>
-    match ← rule.run e lctx with
-    | some result =>
-      -- Convert relative parentIndex to absolute for each node
-      -- Root nodes (parentIndex = none) inherit the parent from the caller
-      let nodesWithAbsParent := result.nodes.toList.mapIdx fun _ node =>
-        let absParentIdx := match node.parentIndex with
-          | some idx => some (idx + baseOffset)
-          | none => inheritedParent
-        (node, depth, absParentIdx, enclosingBinders)
+  let nodes := result.nodes.toList.map fun node =>
+    { node, depth, parentIdx := toAbsoluteParent node baseOffset inheritedParent, binders }
 
-      -- New offset for children includes all nodes from this decomposition
-      let newOffset := baseOffset + result.nodes.size
+  let newOffset := baseOffset + result.nodes.size
+  let some children := result.children | return nodes
 
-      -- Recursively traverse children, each child's root connects to its specified parent
-      -- Each child may add more enclosing binders from lambdas it unwraps
-      let childResults ← match result.children with
-        | some children =>
-          children.toList.foldlM (init := ([], newOffset)) fun (acc, offset) (child, parentIdx, childBinders) => do
-            let absParentIdx := parentIdx + baseOffset
-            let allBinders := enclosingBinders ++ childBinders
-            let childNodes ← traverseExpr lctx child (depth + 1) offset (some absParentIdx) allBinders
-            let nextOffset := offset + childNodes.length
-            return (acc ++ childNodes, nextOffset)
-        | none => pure ([], newOffset)
+  let (childNodes, _) ← children.toList.foldlM (init := ([], newOffset))
+    fun (acc, offset) (child, parentIdx, childBinders) => do
+      let childResult ← traverseExpr lctx child (depth + 1) offset
+        (some (parentIdx + baseOffset)) (binders ++ childBinders)
+      return (acc ++ childResult, offset + childResult.length)
 
-      return nodesWithAbsParent ++ childResults.1
-    | none => return []
-  | none => return []
+  return nodes ++ childNodes
 
-/-! # DAG Construction -/
+structure PrettyPrintedNode where
+  kind : NodeKind
+  content : String
+  position : Lsp.Position
+  parentIdx : Option Nat
+  edgeStrength : Nat
+  expectedType : String
+  isComplete : Bool
 
-/-- Pretty-print a RuleNode using its enclosing binders for proper scoping. -/
-def ppRuleNode (term : CollectedTerm) (lctx : LocalContext) (node : RuleNode)
-    (enclosingBinders : Array EnclosingBinder) : MetaM (String × String) := do
-  let (extendedLctx, fvars) ← enclosingBinders.foldlM (init := (lctx, #[])) fun (ctx, fvs) binder => do
+def extendContext (lctx : LocalContext) (binders : Array EnclosingBinder)
+    : MetaM (LocalContext × Array Expr) :=
+  binders.foldlM (init := (lctx, #[])) fun (ctx, fvs) binder => do
     let fvarId ← mkFreshFVarId
-    let newCtx := ctx.mkLocalDecl fvarId binder.name binder.type
-    return (newCtx, fvs.push (.fvar fvarId))
-  let substExpr := if enclosingBinders.isEmpty then node.expr
-    else node.expr.instantiate (fvars.reverse)
-  let extendedPpCtx := term.ctx.toPPContext extendedLctx
-  let exprStr ← ppExprStr extendedPpCtx substExpr
-  let typeStr ← match term.termInfo.expectedType? with
-    | some ty => ppGoalType term.ctx ty
-    | none => ppGoalType term.ctx (← Meta.inferType substExpr)
-  return (exprStr, typeStr)
+    return (ctx.mkLocalDecl fvarId binder.name binder.type, fvs.push (.fvar fvarId))
 
-/-- Build GraphNodes directly from traversal results. -/
-def buildGraphNodes (term : CollectedTerm) (lctx : LocalContext)
-    (traversalResult : TraversalResult) (exprPosMap : Std.HashMap UInt64 String.Pos.Raw)
-    (baseLspPos : Lsp.Position) (bindings : List ParsedBinding) (text : FileMap)
-    : IO (Array GraphNode) := do
-  let nodeData ← traversalResult.toArray.mapIdxM fun idx (node, depth, absParentIdx, enclosingBinders) => do
-    let lspPos : Lsp.Position := match exprPosMap.get? node.expr.hash with
-      | some pos => text.utf8PosToLspPos pos
-      | none => ⟨baseLspPos.line + depth, baseLspPos.character⟩
-    let (exprStr, typeStr) ← term.ctx.runMetaM lctx do
-      ppRuleNode term lctx node enclosingBinders
-    return (node.kind, exprStr, lspPos, absParentIdx, node.edgeStrength, typeStr, isCompleteExpr node.expr)
+def ppTraversedNode (term : CollectedTerm) (lctx : LocalContext) (t : TraversedNode)
+    (exprPosMap : Std.HashMap UInt64 String.Pos.Raw) (baseLspPos : Lsp.Position) (text : FileMap)
+    : IO PrettyPrintedNode := do
+  let position := exprPosMap.get? t.node.expr.hash
+    |>.map text.utf8PosToLspPos
+    |>.getD ⟨baseLspPos.line + t.depth, baseLspPos.character⟩
 
-  -- Build parent→children map
-  let mut childrenMap : Std.HashMap Nat (Array (Nat × Nat)) := {}
-  for h : i in [:nodeData.size] do
-    let (_, _, _, absParentIdx, edgeStrength, _, _) := nodeData[i]
-    if let some parentIdx := absParentIdx then
-      let entry := (i, edgeStrength)
-      childrenMap := childrenMap.insert parentIdx
-        ((childrenMap.get? parentIdx |>.getD #[]).push entry)
+  let (content, expectedType) ← term.ctx.runMetaM lctx do
+    let (extLctx, fvars) ← extendContext lctx t.binders
+    let substExpr := if t.binders.isEmpty then t.node.expr else t.node.expr.instantiate fvars.reverse
+    let content ← ppExprStr (term.ctx.toPPContext extLctx) substExpr
+    let expectedType ← match term.termInfo.expectedType? with
+      | some ty => forallBoundedTelescope ty (some 1) fun _ body => do
+          ppExprStr (term.ctx.toPPContext (← getLCtx)) body
+      | none => forallBoundedTelescope (← Meta.inferType substExpr) (some 1) fun _ body => do
+          ppExprStr (term.ctx.toPPContext (← getLCtx)) body
+    return (content, expectedType)
 
-  -- Build GraphNodes
-  return nodeData.mapIdx fun idx (kind, exprStr, lspPos, absParentIdx, _, typeStr, isComplete) =>
-    let parentBindings := absParentIdx.bind (fun _ => some bindings) |>.getD []
-    let depth := absParentIdx.map (· + 1) |>.getD 0
-    let childrenWithStrength := childrenMap.get? idx |>.getD #[]
-    let edges := childrenWithStrength.map fun (cid, strength) =>
-      { target := cid
-        label := nodeData[cid]?.map (·.1.branchLabel) |>.join
-        kind := none
-        strength := some strength
-        attributes := Json.mkObj [] : GraphEdge }
-    { id := idx
-      content := .plain exprStr
-      kind := s!"{kind}"
-      position := lspPos
-      edges, parent := absParentIdx, depth
-      metadata := Json.mkObj [
-        ("bindings_before", bindingsToJson (parentBindings.map (·.binding)).toArray),
-        ("bindings_after", bindingsToJson (bindings.map (·.binding)).toArray),
-        ("new_binding_indices", Json.arr (newBindingIndices parentBindings bindings |>.map toJson)),
-        ("expected_type", typeStr),
-        ("is_complete", isComplete),
-        ("branch_label", kind.branchLabel.getD "")
-      ] }
+  return { kind := t.node.kind, content, position, parentIdx := t.parentIdx,
+           edgeStrength := t.node.edgeStrength, expectedType, isComplete := isCompleteExpr t.node.expr }
 
-/-- Extract initial context (function parameters) from bindings. -/
+def buildChildrenMap (nodes : Array PrettyPrintedNode) : Std.HashMap Nat (Array (Nat × Nat)) :=
+  nodes.zipIdx.foldl (init := {}) fun map (node, idx) =>
+    match node.parentIdx with
+    | some pid => map.insert pid ((map.get? pid |>.getD #[]).push (idx, node.edgeStrength))
+    | none => map
+
+def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat (Array (Nat × Nat)))
+    (bindings : List ParsedBinding) (idx : Nat) (node : PrettyPrintedNode) : GraphNode :=
+  let parentBindings := node.parentIdx.map (fun _ => bindings) |>.getD []
+  let edges := (childrenMap.get? idx |>.getD #[]).map fun (cid, strength) =>
+    { target := cid, label := nodes[cid]?.map (·.kind.branchLabel) |>.join,
+      kind := none, strength := some strength, attributes := Json.mkObj [] : GraphEdge }
+  { id := idx, content := .plain node.content, kind := s!"{node.kind}", position := node.position,
+    edges, parent := node.parentIdx, depth := node.parentIdx.map (· + 1) |>.getD 0,
+    metadata := Json.mkObj [
+      ("bindings_before", bindingsToJson (parentBindings.map (·.binding)).toArray),
+      ("bindings_after", bindingsToJson (bindings.map (·.binding)).toArray),
+      ("new_binding_indices", Json.arr (newBindingIndices parentBindings bindings |>.map toJson)),
+      ("expected_type", node.expectedType), ("is_complete", node.isComplete),
+      ("branch_label", node.kind.branchLabel.getD "") ] }
+
 def extractInitialContext (bindings : List ParsedBinding) : Array LocalBinding :=
-  bindings.map (·.binding) |>.toArray.filter fun b =>
-    b.bindingKind == .funParam && !b.name.any (· == '✝') && b.name.isUserVisible
+  (bindings.filterMap fun b =>
+    if b.binding.bindingKind == .funParam && !b.binding.name.any (· == '✝') && b.binding.name.isUserVisible
+    then some b.binding else none).toArray
 
-/-! # Main Entry Point -/
-
-/-- Parse term-mode InfoTree and build GenericDag with dataflow display style. -/
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     (ctx : DagContext) : IO (Option GenericDag) := do
-  log! s!"computeFunctionalDagPure: position={position}"
-
-  let isTermMode := isTermModeTree infoTree
-  log! s!"  isTermModeTree={isTermMode}"
-  unless isTermMode do return none
+  unless isTermModeTree infoTree do return none
 
   let (terms, binderCache) := collectTermsAndBinders infoTree ctx.fileMap
   let rules ← registry.getRules
-
   let some term := findOutermostTerm terms ctx.fileMap position (LeanDag.anyRuleApplies rules ·)
-    | do
-      log! s!"  No outermost term found matching rules"
-      return none
+    | return none
 
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
-  let ppCtx := term.ctx.toPPContext lctx
-  let nav : SearchExpression.NavigationContext := { binderCache, fileUri := ctx.fileUri }
-  let bindings ← formatBindings ppCtx lctx nav
-  let baseLspPos : Lsp.Position := match term.startPos with
-    | some pos => ctx.fileMap.utf8PosToLspPos pos
-    | none => ⟨0, 0⟩
+  let bindings ← formatBindings (term.ctx.toPPContext lctx) lctx { binderCache, fileUri := ctx.fileUri }
+  let baseLspPos := term.startPos.map ctx.fileMap.utf8PosToLspPos |>.getD ⟨0, 0⟩
+  let exprPosMap := terms.foldl (init := ({} : Std.HashMap UInt64 String.Pos.Raw)) fun map t =>
+    t.startPos.map (map.insert t.termInfo.expr.hash ·) |>.getD map
 
-  let exprPosMap : Std.HashMap UInt64 String.Pos.Raw := terms.foldl (init := {}) fun map t =>
-    match t.startPos with
-    | some pos => map.insert t.termInfo.expr.hash pos
-    | none => map
+  let traversalResult ← term.ctx.runMetaM lctx (traverseExpr lctx term.termInfo.expr 0 0)
+  if traversalResult.isEmpty then return none
 
-  let traversalResult ← term.ctx.runMetaM lctx do
-    traverseExpr lctx term.termInfo.expr 0 0
-
-  if traversalResult.isEmpty then
-    log! s!"  returning none (no traversal results)"
-    return none
-
-  let graphNodes ← buildGraphNodes term lctx traversalResult exprPosMap baseLspPos bindings ctx.fileMap
-  log! s!"  built {graphNodes.size} nodes"
-
-  let definitionName := getDefinitionName infoTree
-  let expectedType := graphNodes[0]?.bind (·.metadata.getObjValAs? String "expected_type" |>.toOption)
+  let ppNodes ← traversalResult.toArray.mapM (ppTraversedNode term lctx · exprPosMap baseLspPos ctx.fileMap)
+  let childrenMap := buildChildrenMap ppNodes
+  let graphNodes := ppNodes.mapIdx (toGraphNode ppNodes childrenMap bindings)
 
   return some {
-    displayStyle := .dataflow
-    nodes := graphNodes
-    rootNodeId := if graphNodes.isEmpty then none else some 0
-    currentNodeId := findCurrentNodeId graphNodes position
-    initialContext := extractInitialContext bindings
-    definitionName
-    definitionType := expectedType.map .plain
+    displayStyle := .dataflow, nodes := graphNodes, metadata := Json.mkObj [],
+    rootNodeId := if graphNodes.isEmpty then none else some 0,
+    currentNodeId := findCurrentNodeId graphNodes position,
+    initialContext := extractInitialContext bindings,
+    definitionName := getDefinitionName infoTree,
+    definitionType := ppNodes[0]?.map (·.expectedType) |>.map .plain,
     orphans := #[]
-    metadata := Json.mkObj []
   }
 
 end LeanDag.DataFlow
