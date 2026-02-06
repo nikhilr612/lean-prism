@@ -5,13 +5,12 @@ import LeanDag.Graph
 import LeanDag.SearchExpression
 import LeanDag.Logging
 import LeanDag.DataFlow.Types
-import LeanDag.DataFlow.RuleRegistry
 
 /-!
 # Functional DAG Computation
 
 Main entry point for computing functional DAGs from term-mode Lean code.
-Uses the rule-based decomposition system from `LeanDag.DataFlow.RuleRegistry`.
+Uses the rule-based decomposition system from `LeanDag.DataFlow.Types`.
 -/
 
 open Lean Elab Server Meta
@@ -45,9 +44,9 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOff
     : MetaM TraversalResult := do
   if depth >= maxTraverseDepth then return []
 
-  match ← findRule e with
+  match ← registry.findRule e with
   | some rule =>
-    match ← rule.decompose e lctx with
+    match ← rule.run e lctx with
     | some result =>
       -- Convert relative parentIndex to absolute for each node
       -- Root nodes (parentIndex = none) inherit the parent from the caller
@@ -81,16 +80,16 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOff
 /-- Collect term steps by traversing expressions using rule-based decomposition. Pure version. -/
 def collectTermInfosPure (pctx : TermParserContext) (terms : Array CollectedTerm)
     : IO (List ParsedTermStep) := do
-  let rules ← getRules
+  let rules ← registry.getRules
 
   log! s!"  [collectTermInfosPure] rules.size={rules.size}, terms.size={terms.size}"
 
   -- Filter terms that match rules (for debugging)
-  let matchingTerms := terms.filter fun t => anyRuleApplies rules t.termInfo.expr
+  let matchingTerms := terms.filter fun t => LeanDag.anyRuleApplies rules t.termInfo.expr
   log! s!"  [collectTermInfosPure] rules.size={rules.size}, matchingTerms.size={matchingTerms.size}"
 
   -- Find outermost matching expression using shared utility
-  let some term := findOutermostTerm terms pctx.text pctx.position (anyRuleApplies rules ·)
+  let some term := findOutermostTerm terms pctx.text pctx.position (LeanDag.anyRuleApplies rules ·)
     | do
       log! s!"  [collectTermInfosPure] No outermost term found matching rules"
       return []

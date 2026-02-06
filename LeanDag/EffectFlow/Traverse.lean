@@ -1,6 +1,6 @@
 import Lean
 import Std.Data.HashMap
-import LeanDag.EffectFlow.RuleRegistry
+import LeanDag.EffectFlow.Types
 import LeanDag.EffectFlow.MonadPatterns
 import LeanDag.Logging
 
@@ -60,9 +60,9 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat 
   let state ← get
   if state.depth >= state.maxDepth then return none
 
-  match ← findRule e with
+  match ← registry.findRule e with
   | some rule =>
-    match ← rule.analyze e lctx with
+    match ← rule.run e lctx with
     | some result => createNode e lctx parentId result
     | none => defaultRecurse e lctx parentId
   | none => defaultRecurse e lctx parentId

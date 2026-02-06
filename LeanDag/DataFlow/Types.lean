@@ -3,6 +3,7 @@ import LeanDag.Protocol
 import LeanDag.Graph
 import LeanDag.NameUtils
 import LeanDag.SearchExpression
+import LeanDag.Rule
 
 /-!
 # Data Flow Decomposition Types
@@ -12,10 +13,13 @@ Each expression form (let, lambda, if, match, etc.) has a decomposition rule tha
 extracts data flow structure from the expression.
 -/
 
-open Lean Elab Server
+open Lean Elab Server Meta
 open LeanDag.SearchExpression (ppExprStr)
 
 namespace LeanDag.DataFlow
+
+-- Re-export unwrapMdata from LeanDag.Rule for backwards compatibility
+export LeanDag (unwrapMdata)
 
 /-! ## Node Types -/
 
@@ -134,10 +138,6 @@ def TermParserContext.toNavigationContext (pctx : TermParserContext) : SearchExp
 
 /-! ## Expression Utilities -/
 
-def unwrapMdata : Expr → Expr
-  | .mdata _ inner => unwrapMdata inner
-  | e => e
-
 def getDefaultChildren (e : Expr) : Array Expr :=
   match e with
   | .app fn arg => #[fn, arg]
@@ -223,5 +223,52 @@ def isTermModeTree (infoTree : InfoTree) : Bool :=
       | .ofTacticInfo ti => (ht, hp || isByProofTactic ti)
       | _ => (ht, hp)
   hasTermInfo && !hasByProofTactic
+
+/-! ## Rule Type and Registry -/
+
+/-- A decomposition rule that extracts data flow structure from expressions.
+
+Like semantic tableaux rules for logical connectives, each rule handles a specific
+expression form and decomposes it into nodes and child expressions.
+
+This is an alias for `LeanDag.Rule DecomposeResult` with the generic `run` field
+used as the `decompose` function.
+
+The `run` (decompose) function returns `Option DecomposeResult`:
+- `some result` → Rule applies, use these nodes and recurse into specified children
+- `none` → Rule doesn't apply (shouldn't happen if `appliesTo` returned true)
+-/
+abbrev Rule := LeanDag.Rule DecomposeResult
+
+/-- Create a simple rule that only produces nodes (uses default children). -/
+def Rule.simple (name : Name) (priority : Nat := 100)
+    (appliesTo : Expr → Bool)
+    (decompose : Expr → LocalContext → MetaM (Option (Array ProtoNode))) : Rule :=
+  { name, priority, appliesTo
+    run := fun e lctx => do
+      match ← decompose e lctx with
+      | some nodes => return some { nodes, children := none }
+      | none => return none }
+
+/-- Create a rule that handles an expression and specifies explicit children.
+    Children are (Expr, parentIndex, enclosingBinders) triples where:
+    - parentIndex is the index of the parent node in `nodes`
+    - enclosingBinders are lambda parameters that should be in scope for the child -/
+def Rule.withChildren (name : Name) (priority : Nat := 100)
+    (appliesTo : Expr → Bool)
+    (decompose : Expr → LocalContext → MetaM (Option (Array ProtoNode × Array (Expr × Nat × Array EnclosingBinder)))) : Rule :=
+  { name, priority, appliesTo
+    run := fun e lctx => do
+      match ← decompose e lctx with
+      | some (nodes, children) => return some { nodes, children := some children }
+      | none => return none }
+
+/-- Global registry of decomposition rules. -/
+initialize registry : LeanDag.RuleRegistry DecomposeResult ← do
+  let ref ← IO.mkRef #[]
+  pure { ref }
+
+/-- Convenience alias for registering rules. -/
+def registerRule (rule : Rule) : IO Unit := registry.register rule
 
 end LeanDag.DataFlow

@@ -1,5 +1,5 @@
 import Lean
-import LeanDag.EffectFlow.RuleRegistry
+import LeanDag.EffectFlow.Types
 import LeanDag.NameUtils
 
 /-!
@@ -17,108 +17,42 @@ open LeanDag.EffectFlow
 
 namespace LeanDag.EffectFlow
 
-/-! ## Helper Functions -/
+/-! ## Helper Functions
 
-/-- Unwrap mdata wrappers from an expression. -/
-def unwrapMdata : Expr → Expr
-  | .mdata _ inner => unwrapMdata inner
-  | e => e
+These predicates use `matchConstHead` from LeanDag.Rule (re-exported via Types).
+-/
 
 /-- Check if expression is a monadic bind operation. -/
 def isMonadBind (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  match fn with
-  | .const name _ =>
-    name == ``Bind.bind ||
-    name.toString.endsWith ".bind"
-  | _ => false
+  matchConstHead e [``Bind.bind] [".bind"]
 
 /-- Check if expression is a state get operation. -/
 def isStateGet (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  match fn with
-  | .const name _ =>
-    name == ``StateT.get ||
-    name == ``MonadState.get ||
-    name == ``getThe ||
-    name.toString.endsWith ".get"
-  | _ => false
+  matchConstHead e [``StateT.get, ``MonadState.get, ``getThe] [".get"]
 
 /-- Check if expression is a state set/put operation. -/
 def isStatePut (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  match fn with
-  | .const name _ =>
-    name == ``StateT.set ||
-    name == ``MonadState.set ||
-    name == ``set ||
-    name.toString.endsWith ".set" ||
-    name.toString.endsWith ".put"
-  | _ => false
+  matchConstHead e [``StateT.set, ``MonadState.set, ``set] [".set", ".put"]
 
 /-- Check if expression is a state modify operation. -/
 def isStateModify (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  match fn with
-  | .const name _ =>
-    name == ``StateT.modifyGet ||
-    name == ``modify ||
-    name == ``modifyGet ||
-    name.toString.endsWith ".modify"
-  | _ => false
+  matchConstHead e [``StateT.modifyGet, ``modify, ``modifyGet] [".modify"]
 
 /-- Check if expression is a throw/error operation. -/
 def isThrow (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  match fn with
-  | .const name _ =>
-    name == ``throw ||
-    name == ``Except.error ||
-    name == ``throwThe ||
-    name.toString.endsWith ".throw"
-  | _ => false
+  matchConstHead e [``throw, ``Except.error, ``throwThe] [".throw"]
 
 /-- Check if expression is a catch/tryCatch operation. -/
 def isCatch (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  match fn with
-  | .const name _ =>
-    name == ``tryCatch ||
-    name == ``MonadExcept.tryCatch ||
-    name == ``Except.tryCatch ||
-    name.toString.endsWith ".tryCatch" ||
-    name.toString.endsWith ".catch"
-  | _ => false
+  matchConstHead e [``tryCatch, ``MonadExcept.tryCatch, ``Except.tryCatch] [".tryCatch", ".catch"]
 
 /-- Check if expression is a pure/return operation. -/
 def isPure (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  match fn with
-  | .const name _ =>
-    name == ``Pure.pure ||
-    name == ``Except.ok ||
-    name.toString.endsWith ".pure"
-  | _ => false
+  matchConstHead e [``Pure.pure, ``Except.ok] [".pure"]
 
 /-- Check if expression is an if-then-else operation. -/
 def isIfThenElse (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  let fn := e.getAppFn
-  match fn with
-  | .const name _ =>
-    name == ``ite ||
-    name == ``dite ||
-    name == ``cond ||
-    name.toString.endsWith ".ite" ||
-    name.toString.endsWith ".dite"
-  | _ => false
+  matchConstHead e [``ite, ``dite, ``cond] [".ite", ".dite"]
 
 /-! ## Built-in Rules
 
@@ -136,7 +70,7 @@ def stateGetRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.stateGet
   priority := 100
   appliesTo := isStateGet
-  analyze _ _ := do
+  run _ _ := do
     return some {
       kind := "stateRead"
       stateEffect := .read
@@ -153,7 +87,7 @@ def statePutRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.statePut
   priority := 100
   appliesTo := isStatePut
-  analyze e lctx := do
+  run e lctx := do
     let e := unwrapMdata e
     let args := e.getAppArgs
     let valueStr ← if args.size > 0 then
@@ -177,7 +111,7 @@ def stateModifyRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.stateModify
   priority := 100
   appliesTo := isStateModify
-  analyze e lctx := do
+  run e lctx := do
     let e := unwrapMdata e
     let args := e.getAppArgs
     let fStr ← if args.size > 0 then
@@ -201,7 +135,7 @@ def monadBindRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.bind
   priority := 90
   appliesTo := isMonadBind
-  analyze e _ := do
+  run e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
     if args.size < 2 then return none
@@ -237,7 +171,7 @@ def throwRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.throw
   priority := 100
   appliesTo := isThrow
-  analyze e lctx := do
+  run e lctx := do
     let e := unwrapMdata e
     let args := e.getAppArgs
     let errStr ← if args.size > 0 then
@@ -261,7 +195,7 @@ def catchRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.catch
   priority := 100
   appliesTo := isCatch
-  analyze e _ := do
+  run e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
     if args.size < 2 then return none
@@ -289,7 +223,7 @@ def pureRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.pure
   priority := 80  -- Lower priority so bind matches first
   appliesTo := isPure
-  analyze e lctx := do
+  run e lctx := do
     let e := unwrapMdata e
     let args := e.getAppArgs
     let valueStr ← if args.size > 0 then
@@ -312,7 +246,7 @@ def ifThenElseRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.ifThenElse
   priority := 95  -- Higher than bind (90) but lower than state ops (100)
   appliesTo := isIfThenElse
-  analyze e _ := do
+  run e _ := do
     let e := unwrapMdata e
     let args := e.getAppArgs
     if args.size < 3 then return none

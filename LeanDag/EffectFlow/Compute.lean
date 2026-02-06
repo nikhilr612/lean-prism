@@ -60,9 +60,6 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
 
 /-! ## Main Entry Point -/
 
-/-- Check if any rule applies to the expression. Pure version. -/
-def anyRuleApplies (rules : Array EffectRule) (e : Expr) : Bool :=
-  rules.any fun r => r.appliesTo e
 
 /-- Check if expression is a truly effectful monadic operation.
     Only bind, state ops, throw, and catch indicate monadic code.
@@ -84,11 +81,11 @@ def isEffectfulTree (infoTree : InfoTree) : Bool :=
     analyze it fully, then mark which nodes are at/before cursor position. -/
 def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (text : FileMap)
     : IO (Option GenericDag) := do
-  let rules ← getRules
+  let rules ← registry.getRules
 
   -- Collect terms and expression positions in a single traversal
   let (terms, allPositions) := collectTermsAndPositions infoTree
-  let some term := findOutermostTerm terms text position (anyRuleApplies rules ·)
+  let some term := findOutermostTerm terms text position (LeanDag.anyRuleApplies rules ·)
     | return none
 
   -- Analyze the full expression and infer definition type in one MetaM block

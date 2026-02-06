@@ -1,6 +1,7 @@
 import Lean
 import LeanDag.Protocol
 import LeanDag.Graph
+import LeanDag.Rule
 
 /-!
 # Effect Flow Core Types
@@ -15,6 +16,9 @@ Each monadic operation (bind, get, put, throw, catch) is decomposed into:
 open Lean
 
 namespace LeanDag.EffectFlow
+
+-- Re-export unwrapMdata from LeanDag.Rule for backwards compatibility
+export LeanDag (unwrapMdata matchConstHead)
 
 /-! ## Effect Analysis Result -/
 
@@ -57,7 +61,7 @@ structure AnalyzeResult where
   extraMetadata : List (String × String) := []
   deriving Inhabited
 
-/-! ## Effect Rule Structure -/
+/-! ## Effect Rule Type Alias -/
 
 /-- A rule for analyzing effectful expressions.
 
@@ -65,27 +69,23 @@ Like DataFlow rules, but specialized for monadic effect analysis.
 Each rule handles a specific monadic pattern and extracts return/effect
 decompositions.
 
+This is an alias for `LeanDag.Rule AnalyzeResult` with the generic `run` field
+used as the `analyze` function.
+
 - `name`: Unique identifier for this rule
 - `priority`: Higher priority rules are checked first (default: 100)
 - `appliesTo`: Predicate that determines if this rule applies
-- `analyze`: Extracts the effect structure from the expression
+- `run` (analyze): Extracts the effect structure from the expression
 -/
-structure EffectRule where
-  /-- Unique name for this rule -/
-  name : Name
-  /-- Higher priority rules are checked first -/
-  priority : Nat := 100
-  /-- Predicate: does this rule apply to the expression? -/
-  appliesTo : Expr → Bool
-  /-- Analyze the expression and extract effect structure.
-      Takes the expression and local context.
-      Returns `none` if the rule doesn't actually apply. -/
-  analyze : Expr → LocalContext → MetaM (Option AnalyzeResult)
-  deriving Inhabited
+abbrev EffectRule := LeanDag.Rule AnalyzeResult
 
-/-- Compare rules by priority (higher first). -/
-def EffectRule.compareByPriority (r1 r2 : EffectRule) : Ordering :=
-  compare r2.priority r1.priority
+/-- Global registry of effect rules. -/
+initialize registry : LeanDag.RuleRegistry AnalyzeResult ← do
+  let ref ← IO.mkRef #[]
+  pure { ref }
+
+/-- Convenience alias for registering rules. -/
+def registerRule (rule : EffectRule) : IO Unit := registry.register rule
 
 /-! ## Metadata Helpers -/
 

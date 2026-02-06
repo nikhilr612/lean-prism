@@ -1,5 +1,5 @@
 import Lean
-import LeanDag.DataFlow.RuleRegistry
+import LeanDag.DataFlow.Types
 import LeanDag.NameUtils
 
 
@@ -125,9 +125,8 @@ def extractBoolCondition (cond : Expr) : Expr :=
 def letRule : Rule where
   name := `LeanDag.DataFlow.TermPatterns.let
   priority := 100
-  primaryKind := .binding `x  -- Placeholder name, actual name comes from decompose
   appliesTo e := e.isLet
-  decompose e _ := do
+  run e _ := do
     match e with
     | .letE name ty value body _ =>
       let nodes := #[{ kind := .binding name, expr := value : ProtoNode }]
@@ -142,9 +141,8 @@ def letRule : Rule where
 def lambdaRule : Rule where
   name := `LeanDag.DataFlow.TermPatterns.lambda
   priority := 100
-  primaryKind := .lambda `x  -- Placeholder name, actual name comes from decompose
   appliesTo e := e.isLambda && !isElaborationLambda e
-  decompose e _ := do
+  run e _ := do
     match e with
     | .lam name ty body _ =>
       let nodes := #[{ kind := .lambda name, expr := e : ProtoNode }]
@@ -158,9 +156,8 @@ def lambdaRule : Rule where
 def ifThenElseRule : Rule where
   name := `LeanDag.DataFlow.TermPatterns.ifThenElse
   priority := 90
-  primaryKind := .condition
   appliesTo := isIfThenElse
-  decompose e _ := do
+  run e _ := do
     match getIfThenElseBranches e with
     | some (cond, thenBr, elseBr) =>
       -- Extract the boolean condition and flatten conjunctions
@@ -195,9 +192,8 @@ def ifThenElseRule : Rule where
 def conjunctionRule : Rule where
   name := `LeanDag.DataFlow.TermPatterns.conjunction
   priority := 80  -- Lower than ifThenElse
-  primaryKind := .conditionPart 0
   appliesTo e := isConjunction e && !isIfThenElse e
-  decompose e _ := do
+  run e _ := do
     let parts := flattenConjunction e
     let nodes : Array ProtoNode := parts.toArray.mapIdx fun i part =>
       { kind := .conditionPart i, expr := part }
@@ -218,9 +214,8 @@ where
 def matchRule : Rule where
   name := `LeanDag.DataFlow.TermPatterns.match
   priority := 90
-  primaryKind := .matchScrutinee
   appliesTo := isMatchExpr
-  decompose e _ := do
+  run e _ := do
     let scrutinee := getMatchScrutinee e
     let arms := getMatchArms e
 

@@ -1,6 +1,4 @@
 import LeanDag.DataFlow.Types
-import LeanDag.DataFlow.Rule
-import LeanDag.DataFlow.RuleRegistry
 import LeanDag.DataFlow.TermPatterns
 import LeanDag.DataFlow.Compute
 
@@ -12,9 +10,7 @@ into data flow graphs, inspired by semantic tableaux rules for logical connectiv
 
 ## Architecture
 
-- **Types**: Basic types (`NodeKind`, `ProtoNode`, `DecomposeResult`)
-- **Rule**: The `Rule` structure and rule construction helpers
-- **RuleRegistry**: Environment extension for rule registration
+- **Types**: Core types (`NodeKind`, `ProtoNode`, `DecomposeResult`, `Rule`) and registry
 - **TermPatterns**: Built-in rules for let, lambda, if, match, etc.
 - **Compute**: Main entry point (`computeFunctionalDagPure`)
 
@@ -42,7 +38,7 @@ def myCustomRule : Rule where
   name := `MyProject.myRule
   priority := 85  -- Between built-in rules
   appliesTo e := e.isAppOf ``MyFunction
-  decompose e lctx := do
+  run e lctx := do
     -- Custom decomposition logic
     return some { nodes := #[...], children := some #[...] }
 
