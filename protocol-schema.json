@@ -261,7 +261,7 @@
     "GraphEdge": {
       "type": "object",
       "description": "A directed edge in the graph with optional label and attributes. Used to connect nodes in the unified graph representation.",
-      "x-field-order": ["target", "label", "kind", "attributes"],
+      "x-field-order": ["target", "label", "kind", "strength", "attributes"],
       "properties": {
         "target": {
           "type": "integer",
@@ -275,6 +275,11 @@
         "kind": {
           "type": "string",
           "description": "Edge kind whose interpretation depends on display style."
+        },
+        "strength": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rendering hint for edge strength. Higher values suggest end nodes should be positioned closer together."
         },
         "attributes": {
           "type": "object",

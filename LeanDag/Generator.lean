@@ -17,7 +17,7 @@ Shared classification and dispatch for computing a `GenericDag` from an
 -/
 
 open Lean Elab Server
-open LeanDag.SemanticTableau.InfoTreeParser (parseInfoTreePure)
+open LeanDag.SemanticTableau.InfoTreeParser (parseInfoTree)
 open LeanDag.SemanticTableau (GenericDag.buildProof)
 open LeanDag.Elaboration (ElaborationResult elaborateCode)
 
@@ -44,7 +44,7 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
     (ctx : DagContext) : IO (Option GenericDag) :=
   match classifyTree tree with
   | .proof => do
-    let some r ← parseInfoTreePure tree ctx.fileMap ctx.fileUri
+    let some r ← parseInfoTree tree ctx.fileMap ctx.fileUri
       | return none
     if r.steps.isEmpty then return none
     let name := LeanDag.getDefinitionName tree

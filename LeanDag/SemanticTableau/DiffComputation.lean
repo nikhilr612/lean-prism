@@ -1,13 +1,41 @@
+import Lean
 import LeanDag.Protocol
-import LeanDag.SemanticTableau.Types
 import Std.Data.HashMap
 import Std.Data.HashSet
 
+namespace LeanDag
+open Lean
+
+structure ProofContextHypothesis where
+  name : String
+  type : AnnotatedTextTree
+  value : Option AnnotatedTextTree := none
+  id : String
+  isProofTerm : Bool := false
+  isTypeclassInstance : Bool := false
+  isImplicit : Bool := false
+  isInstance : Bool := false
+  isRemoved : Bool := false
+  navigationLocations : Option PreresolvedNavigationTargets := none
+  deriving Inhabited, ToJson, FromJson
+
+structure ProofObligation where
+  type : AnnotatedTextTree
+  username : Option String := none
+  id : String
+  isRemoved : Bool := false
+  navigationLocations : Option PreresolvedNavigationTargets := none
+  deriving Inhabited, ToJson, FromJson
+
+structure TacticProofState where
+  goals : Array ProofObligation := #[]
+  hypotheses : Array ProofContextHypothesis := #[]
+  deriving Inhabited, ToJson, FromJson
+
+end LeanDag
+
 namespace LeanDag.SemanticTableau
 
-/-! ## Diff Computation -/
-
-/-- Direction of diff comparison, determining which tags to use. -/
 private inductive DiffDirection where
   | before  -- Computing diff for "before" state (will change/delete, mark removed)
   | after   -- Computing diff for "after" state (was changed/inserted)
@@ -59,14 +87,10 @@ private def diffGoals (source target : Array ProofObligation) (dir : DiffDirecti
     else
       { g with type := g.type.withDiff dir.missingTag }
 
-/-- Compute diff for a "before" state by comparing with "after" state.
-    Marks hypotheses/goals that will change or be deleted. -/
 def TacticProofState.diffBefore (before after : TacticProofState) : TacticProofState :=
   { hypotheses := diffHypotheses before.hypotheses after.hypotheses .before
     goals := diffGoals before.goals after.goals .before }
 
-/-- Compute diff for an "after" state by comparing with "before" state.
-    Marks hypotheses/goals that changed or were inserted. -/
 def TacticProofState.diffAfter (before after : TacticProofState) : TacticProofState :=
   { hypotheses := diffHypotheses after.hypotheses before.hypotheses .after
     goals := diffGoals after.goals before.goals .after }

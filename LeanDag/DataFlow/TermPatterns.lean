@@ -129,7 +129,7 @@ def letRule : Rule where
   run e _ := do
     match e with
     | .letE name ty value body _ =>
-      let nodes := #[{ kind := .binding name, expr := value : ProtoNode }]
+      let nodes := #[{ kind := .binding name, expr := value, edgeStrength := 3 : RuleNode }]
       -- Body's root connects to the binding node (index 0)
       -- Add the let-bound variable as an enclosing binder
       let binder : EnclosingBinder := { name, type := ty }
@@ -145,7 +145,7 @@ def lambdaRule : Rule where
   run e _ := do
     match e with
     | .lam name ty body _ =>
-      let nodes := #[{ kind := .lambda name, expr := e : ProtoNode }]
+      let nodes := #[{ kind := .lambda name, expr := e, edgeStrength := 3 : RuleNode }]
       -- Body's root connects to the lambda node (index 0)
       -- Add the lambda parameter as an enclosing binder
       let binder : EnclosingBinder := { name, type := ty }
@@ -165,18 +165,19 @@ def ifThenElseRule : Rule where
       let condParts := flattenConjunction boolCond
 
       -- Create condition part nodes with chained parent indices
-      let condNodes : Array ProtoNode := condParts.toArray.mapIdx fun i part =>
+      let condNodes : Array RuleNode := condParts.toArray.mapIdx fun i part =>
         { kind := .conditionPart i, expr := part
-          parentIndex := if i == 0 then none else some (i - 1) }
+          parentIndex := if i == 0 then none else some (i - 1)
+          edgeStrength := 2 }
 
       -- Index where branches will point to (last condition part, or 0 if only one part)
       let branchParentIdx := condNodes.size - 1
 
-      -- Branch nodes - parent is the last condition part
-      let thenNode : ProtoNode :=
-        { kind := .branch "then", expr := thenBr, parentIndex := some branchParentIdx }
-      let elseNode : ProtoNode :=
-        { kind := .branch "else", expr := elseBr, parentIndex := some branchParentIdx }
+      -- Branch nodes - parent is the last condition part (branching paths = weak)
+      let thenNode : RuleNode :=
+        { kind := .branch "then", expr := thenBr, parentIndex := some branchParentIdx, edgeStrength := 1 }
+      let elseNode : RuleNode :=
+        { kind := .branch "else", expr := elseBr, parentIndex := some branchParentIdx, edgeStrength := 1 }
 
       let allNodes := condNodes ++ #[thenNode, elseNode]
       -- Then and else bodies connect to their respective branch nodes
@@ -195,9 +196,9 @@ def conjunctionRule : Rule where
   appliesTo e := isConjunction e && !isIfThenElse e
   run e _ := do
     let parts := flattenConjunction e
-    let nodes : Array ProtoNode := parts.toArray.mapIdx fun i part =>
-      { kind := .conditionPart i, expr := part }
-    return some { nodes, children := none }  -- No further recursion into parts
+    let nodes : Array RuleNode := parts.toArray.mapIdx fun i part =>
+      { kind := .conditionPart i, expr := part, edgeStrength := 2 }
+    return some { nodes, children := none }
 
 /-- Extract the innermost body and all lambda binders from a lambda expression. -/
 private partial def getLambdaBodyAndBinders (e : Expr) : Expr × Array EnclosingBinder :=
@@ -219,11 +220,11 @@ def matchRule : Rule where
     let scrutinee := getMatchScrutinee e
     let arms := getMatchArms e
 
-    let mut nodes : Array ProtoNode := #[]
+    let mut nodes : Array RuleNode := #[]
 
-    -- Add scrutinee node (index 0)
+    -- Add scrutinee node (index 0) - medium strength as it determines control flow
     if let some scrut := scrutinee then
-      nodes := nodes.push { kind := .matchScrutinee, expr := scrut }
+      nodes := nodes.push { kind := .matchScrutinee, expr := scrut, edgeStrength := 2 }
 
     -- Add arm nodes - parent is the scrutinee (index 0)
     -- Store full lambda for display, extract body and binders for child traversal
@@ -234,8 +235,8 @@ def matchRule : Rule where
       let (body, binders) := getLambdaBodyAndBinders arm
       let label := s!"arm {i + 1}"
       let nodeIdx := nodes.size
-      -- Use full lambda for display to preserve parameter names
-      nodes := nodes.push { kind := .branch label, expr := arm, parentIndex := scrutineeIdx }
+      -- Use full lambda for display, branching paths = weak strength
+      nodes := nodes.push { kind := .branch label, expr := arm, parentIndex := scrutineeIdx, edgeStrength := 1 }
       -- Use body for child traversal, pass lambda parameters as enclosing binders
       armChildren := armChildren.push (body, nodeIdx, binders)
 

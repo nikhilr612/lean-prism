@@ -32,10 +32,10 @@ def ppGoalType (ctx : ContextInfo) (ty : Expr) : MetaM String :=
 private def maxTraverseDepth : Nat := 20
 
 /-- Result of traversing an expression: (node, depth, absolute parent index, enclosing binders). -/
-abbrev TraversalResult := List (ProtoNode × Nat × Option Nat × Array EnclosingBinder)
+abbrev TraversalResult := List (RuleNode × Nat × Option Nat × Array EnclosingBinder)
 
 /-- Recursively traverse an expression using rule-based decomposition.
-    Returns a list of (ProtoNode, depth, absoluteParentIndex, enclosingBinders) tuples.
+    Returns a list of (RuleNode, depth, absoluteParentIndex, enclosingBinders) tuples.
     The baseOffset is used to convert relative parentIndex to absolute.
     The inheritedParent is used to connect the root node of this traversal to its parent.
     The enclosingBinders are lambda parameters from outer scopes needed for pretty-printing. -/
@@ -75,185 +75,159 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOff
     | none => return []
   | none => return []
 
-/-! # Term Info Collection -/
+/-! # Processed Node -/
 
-/-- Collect term steps by traversing expressions using rule-based decomposition. Pure version. -/
-def collectTermInfosPure (pctx : TermParserContext) (terms : Array CollectedTerm)
-    : IO (List ParsedTermStep) := do
-  let rules ← registry.getRules
-
-  log! s!"  [collectTermInfosPure] rules.size={rules.size}, terms.size={terms.size}"
-
-  -- Filter terms that match rules (for debugging)
-  let matchingTerms := terms.filter fun t => LeanDag.anyRuleApplies rules t.termInfo.expr
-  log! s!"  [collectTermInfosPure] rules.size={rules.size}, matchingTerms.size={matchingTerms.size}"
-
-  -- Find outermost matching expression using shared utility
-  let some term := findOutermostTerm terms pctx.text pctx.position (LeanDag.anyRuleApplies rules ·)
-    | do
-      log! s!"  [collectTermInfosPure] No outermost term found matching rules"
-      return []
-
-  let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
-  let ppCtx := term.ctx.toPPContext lctx
-  let bindings ← formatBindings ppCtx lctx pctx.toNavigationContext
-  let baseLspPos : Lsp.Position := match term.startPos with
-    | some pos => pctx.text.utf8PosToLspPos pos
-    | none => ⟨0, 0⟩
-
-  -- Build expression position map from all collected terms
-  let exprPosMap : Std.HashMap UInt64 String.Pos.Raw := terms.foldl (init := {}) fun map t =>
-    match t.startPos with
-    | some pos => map.insert t.termInfo.expr.hash pos
-    | none => map
-
-  -- Traverse the expression tree using rules
-  let traversalResult ← term.ctx.runMetaM lctx do
-    traverseExpr lctx term.termInfo.expr 0 0
-
-  -- Convert ProtoNodes to ParsedTermSteps
-  let toStep := fun (node : ProtoNode) (depth : Nat) (absParentIdx : Option Nat)
-      (enclosingBinders : Array EnclosingBinder) (origIdx : Nat) => do
-    -- Try to find real position from expression position map, fall back to depth-based
-    let lspPos : Lsp.Position := match exprPosMap.get? node.expr.hash with
-      | some pos => pctx.text.utf8PosToLspPos pos
-      | none => ⟨baseLspPos.line + depth, baseLspPos.character⟩
-    -- Extend local context with enclosing binders and substitute bvars for proper pretty-printing
-    let (exprStr, typeStr) ← term.ctx.runMetaM lctx do
-      -- Add enclosing binders to local context and collect the fvars
-      -- Binders are ordered outer-to-inner, so bvar #0 maps to the last (innermost) binder
-      let (extendedLctx, fvars) ← enclosingBinders.foldlM (init := (lctx, #[])) fun (ctx, fvs) binder => do
-        let fvarId ← mkFreshFVarId
-        let newCtx := ctx.mkLocalDecl fvarId binder.name binder.type
-        return (newCtx, fvs.push (.fvar fvarId))
-      -- Substitute loose bvars with the corresponding fvars
-      -- bvar #0 is the innermost, which corresponds to the last fvar
-      let substExpr := if enclosingBinders.isEmpty then node.expr
-        else node.expr.instantiate (fvars.reverse)
-      let extendedPpCtx := term.ctx.toPPContext extendedLctx
-      let exprStr ← ppExprStr extendedPpCtx substExpr
-      let typeStr ← match term.termInfo.expectedType? with
-        | some ty => ppGoalType term.ctx ty
-        | none =>
-          -- Use the substituted expression for type inference too
-          ppGoalType term.ctx (← Meta.inferType substExpr)
-      return (exprStr, typeStr)
-    return { expression := exprStr, bindings, expectedType := some typeStr, isBinder := false,
-             position := lspPos, depth, nodeKind := node.kind, isComplete := isCompleteExpr node.expr,
-             explicitParentIndex := absParentIdx, originalIndex := origIdx : ParsedTermStep }
-
-  let mut result : List ParsedTermStep := []
-  let mut origIdx : Nat := 0
-  for (node, depth, absParentIdx, enclosingBinders) in traversalResult do
-    let step ← toStep node depth absParentIdx enclosingBinders origIdx
-    result := step :: result
-    origIdx := origIdx + 1
-
-  return result
+/-- A node after pretty-printing, ready for deduplication and graph building. -/
+structure ProcessedNode where
+  kind : NodeKind
+  expression : String
+  position : Lsp.Position
+  absParentIdx : Option Nat
+  edgeStrength : Nat
+  bindings : List ParsedBinding
+  expectedType : Option String
+  isComplete : Bool
+  origIdx : Nat
+  deriving Inhabited
 
 /-! # DAG Construction -/
 
-/-- Sort steps by position (line, then character). -/
-def sortByPosition (steps : List ParsedTermStep) : Array ParsedTermStep :=
-  steps.toArray.insertionSort fun a b =>
+/-- Pretty-print a RuleNode using its enclosing binders for proper scoping. -/
+def ppRuleNode (term : CollectedTerm) (lctx : LocalContext) (node : RuleNode)
+    (enclosingBinders : Array EnclosingBinder) : MetaM (String × String) := do
+  let (extendedLctx, fvars) ← enclosingBinders.foldlM (init := (lctx, #[])) fun (ctx, fvs) binder => do
+    let fvarId ← mkFreshFVarId
+    let newCtx := ctx.mkLocalDecl fvarId binder.name binder.type
+    return (newCtx, fvs.push (.fvar fvarId))
+  let substExpr := if enclosingBinders.isEmpty then node.expr
+    else node.expr.instantiate (fvars.reverse)
+  let extendedPpCtx := term.ctx.toPPContext extendedLctx
+  let exprStr ← ppExprStr extendedPpCtx substExpr
+  let typeStr ← match term.termInfo.expectedType? with
+    | some ty => ppGoalType term.ctx ty
+    | none => ppGoalType term.ctx (← Meta.inferType substExpr)
+  return (exprStr, typeStr)
+
+/-- Process traversal results into ProcessedNodes with pretty-printing. -/
+def processTraversalResults (term : CollectedTerm) (lctx : LocalContext)
+    (traversalResult : TraversalResult) (exprPosMap : Std.HashMap UInt64 String.Pos.Raw)
+    (baseLspPos : Lsp.Position) (bindings : List ParsedBinding) (text : FileMap)
+    : IO (Array ProcessedNode) := do
+  let mut result : Array ProcessedNode := #[]
+  let mut origIdx : Nat := 0
+  for (node, depth, absParentIdx, enclosingBinders) in traversalResult do
+    let lspPos : Lsp.Position := match exprPosMap.get? node.expr.hash with
+      | some pos => text.utf8PosToLspPos pos
+      | none => ⟨baseLspPos.line + depth, baseLspPos.character⟩
+    let (exprStr, typeStr) ← term.ctx.runMetaM lctx do
+      ppRuleNode term lctx node enclosingBinders
+    result := result.push {
+      kind := node.kind
+      expression := exprStr
+      position := lspPos
+      absParentIdx
+      edgeStrength := node.edgeStrength
+      bindings
+      expectedType := some typeStr
+      isComplete := isCompleteExpr node.expr
+      origIdx
+    }
+    origIdx := origIdx + 1
+  return result
+
+/-- Sort nodes by position (line, then character). -/
+def sortByPosition (nodes : Array ProcessedNode) : Array ProcessedNode :=
+  nodes.insertionSort fun a b =>
     a.position.line < b.position.line ||
     (a.position.line == b.position.line && a.position.character < b.position.character)
 
-/-- Deduplicate steps by (position, expression), returning mapping from old to new indices. -/
-def deduplicateSteps (steps : Array ParsedTermStep)
-    : Array ParsedTermStep × Std.HashMap Nat Nat := Id.run do
+/-- Deduplicate nodes by (position, expression), returning mapping from old to new indices. -/
+def deduplicateNodes (nodes : Array ProcessedNode)
+    : Array ProcessedNode × Std.HashMap Nat Nat := Id.run do
   let mut seen : Std.HashMap (Nat × Nat × String) Nat := {}
-  let mut result : Array ParsedTermStep := #[]
+  let mut result : Array ProcessedNode := #[]
   let mut origToNew : Std.HashMap Nat Nat := {}
-
-  for step in steps do
-    let key := (step.position.line, step.position.character, step.expression)
+  for node in nodes do
+    let key := (node.position.line, node.position.character, node.expression)
     match seen.get? key with
     | some existingIdx =>
-      -- Duplicate: map this original index to the existing node's new index
-      origToNew := origToNew.insert step.originalIndex existingIdx
+      origToNew := origToNew.insert node.origIdx existingIdx
     | none =>
       let newIdx := result.size
       seen := seen.insert key newIdx
-      origToNew := origToNew.insert step.originalIndex newIdx
-      result := result.push step
-
+      origToNew := origToNew.insert node.origIdx newIdx
+      result := result.push node
   (result, origToNew)
 
-/-- Build parent relationships for intermediate nodes using explicit parent indices from rules. -/
-def buildIntermediateNodes (steps : Array ParsedTermStep) (origToNew : Std.HashMap Nat Nat)
-    : Array IntermediateNode :=
-  steps.mapIdx fun _ step =>
-    -- Look up parent: first find the original parent's new index via the mapping
-    let parentId := step.explicitParentIndex.bind origToNew.get?
-    let parentBindings := parentId.bind (steps[·]?) |>.map (·.bindings) |>.getD []
-    let depth := parentId.map (· + 1) |>.getD 0
-    { nodeKind := step.nodeKind, expression := step.expression
-      bindings := step.bindings, parentBindings
-      expectedType := step.expectedType, position := step.position
-      depth, parentId, isComplete := step.isComplete }
+/-- Build GraphNodes directly from ProcessedNodes. -/
+def buildGraphNodes (nodes : Array ProcessedNode) (origToNew : Std.HashMap Nat Nat)
+    : Array GraphNode := Id.run do
+  -- Build parent→children map with edge strengths
+  let mut childrenMap : Std.HashMap Nat (Array (Nat × Nat)) := {}
+  for h : i in [:nodes.size] do
+    let node := nodes[i]
+    if let some parentOrigIdx := node.absParentIdx then
+      if let some parentNewIdx := origToNew.get? parentOrigIdx then
+        let entry := (i, node.edgeStrength)
+        childrenMap := childrenMap.insert parentNewIdx
+          ((childrenMap.get? parentNewIdx |>.getD #[]).push entry)
 
-/-- Build child map from intermediate nodes. -/
-def buildChildrenMap (nodes : Array IntermediateNode) : Std.HashMap Nat (Array Nat) :=
-  nodes.zipIdx.foldl (init := {}) fun map (node, idx) =>
-    match node.parentId with
-    | some pid => map.insert pid ((map.get? pid |>.getD #[]).push idx)
-    | none => map
-
-/-- Convert intermediate nodes to GraphNodes. -/
-def buildGraphNodes (nodes : Array IntermediateNode) (childrenMap : Std.HashMap Nat (Array Nat))
-    : Array GraphNode :=
+  -- Build GraphNodes
   nodes.mapIdx fun idx node =>
-    let children := childrenMap.get? idx |>.getD #[]
-    let edges := children.map fun cid =>
-      { target := cid, label := nodes[cid]?.map (·.nodeKind.branchLabel) |>.join
-        kind := none, attributes := Json.mkObj [] : GraphEdge }
+    let parentId := node.absParentIdx.bind origToNew.get?
+    let parentBindings := parentId.bind (nodes[·]?) |>.map (·.bindings) |>.getD []
+    let depth := parentId.map (· + 1) |>.getD 0
+    let childrenWithStrength := childrenMap.get? idx |>.getD #[]
+    let edges := childrenWithStrength.map fun (cid, strength) =>
+      { target := cid
+        label := nodes[cid]?.map (·.kind.branchLabel) |>.join
+        kind := none
+        strength := some strength
+        attributes := Json.mkObj [] : GraphEdge }
     { id := idx
       content := .plain node.expression
-      kind := s!"{node.nodeKind}"
+      kind := s!"{node.kind}"
       position := node.position
-      edges, parent := node.parentId, depth := node.depth
+      edges, parent := parentId, depth
       metadata := Json.mkObj [
-        ("bindings_before", bindingsToJson (node.parentBindings.map (·.binding)).toArray),
+        ("bindings_before", bindingsToJson (parentBindings.map (·.binding)).toArray),
         ("bindings_after", bindingsToJson (node.bindings.map (·.binding)).toArray),
-        ("new_binding_indices", Json.arr (newBindingIndices node.parentBindings node.bindings |>.map toJson)),
+        ("new_binding_indices", Json.arr (newBindingIndices parentBindings node.bindings |>.map toJson)),
         ("expected_type", node.expectedType.getD ""),
         ("is_complete", node.isComplete),
-        ("branch_label", node.nodeKind.branchLabel.getD "")
+        ("branch_label", node.kind.branchLabel.getD "")
       ] }
 
 /-- Extract initial context (function parameters) from first node. -/
-def extractInitialContext (nodes : Array IntermediateNode) : Array LocalBinding :=
+def extractInitialContext (nodes : Array ProcessedNode) : Array LocalBinding :=
   nodes[0]?.map (·.bindings.map (·.binding) |>.toArray.filter fun b =>
     b.bindingKind == .funParam && !b.name.any (· == '✝') && b.name.isUserVisible
   ) |>.getD #[]
 
-/-- Build GenericDag from parsed steps. -/
-def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definitionName : Option String)
+/-- Build GenericDag from ProcessedNodes. -/
+def buildDag (nodes : Array ProcessedNode) (position : Lsp.Position) (definitionName : Option String)
     : GenericDag :=
-  if steps.isEmpty then
+  if nodes.isEmpty then
     { displayStyle := .dataflow, nodes := #[], metadata := Json.mkObj [] }
   else Id.run do
-    let (dedupedSteps, origToNew) := deduplicateSteps (sortByPosition steps)
-    let intermediateNodes := buildIntermediateNodes dedupedSteps origToNew
-    let childrenMap := buildChildrenMap intermediateNodes
-    let graphNodes := buildGraphNodes intermediateNodes childrenMap
-
+    let sorted := sortByPosition nodes
+    let (deduped, origToNew) := deduplicateNodes sorted
+    let graphNodes := buildGraphNodes deduped origToNew
     return {
       displayStyle := .dataflow
       nodes := graphNodes
       rootNodeId := if graphNodes.isEmpty then none else some 0
       currentNodeId := findCurrentNodeId graphNodes position
-      initialContext := extractInitialContext intermediateNodes
+      initialContext := extractInitialContext deduped
       definitionName
-      definitionType := dedupedSteps[0]?.bind (·.expectedType) |>.map .plain
+      definitionType := deduped[0]?.bind (·.expectedType) |>.map .plain
       orphans := #[]
       metadata := Json.mkObj []
     }
 
 /-! # Main Entry Point -/
 
-/-- Parse term-mode InfoTree and build GenericDag with dataflow display style. Pure version. -/
+/-- Parse term-mode InfoTree and build GenericDag with dataflow display style. -/
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     (ctx : DagContext) : IO (Option GenericDag) := do
   log! s!"computeFunctionalDagPure: position={position}"
@@ -263,21 +237,38 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
   unless isTermMode do return none
 
   let (terms, binderCache) := collectTermsAndBinders infoTree ctx.fileMap
-  let pctx : TermParserContext := {
-    binderCache
-    fileUri := ctx.fileUri
-    text := ctx.fileMap
-    position
-  }
+  let rules ← registry.getRules
 
-  let steps ← collectTermInfosPure pctx terms
-  log! s!"  collectTermInfos returned {steps.length} steps"
-  if steps.isEmpty then
-    log! s!"  returning none (no steps)"
+  let some term := findOutermostTerm terms ctx.fileMap position (LeanDag.anyRuleApplies rules ·)
+    | do
+      log! s!"  No outermost term found matching rules"
+      return none
+
+  let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
+  let ppCtx := term.ctx.toPPContext lctx
+  let nav : SearchExpression.NavigationContext := { binderCache, fileUri := ctx.fileUri }
+  let bindings ← formatBindings ppCtx lctx nav
+  let baseLspPos : Lsp.Position := match term.startPos with
+    | some pos => ctx.fileMap.utf8PosToLspPos pos
+    | none => ⟨0, 0⟩
+
+  let exprPosMap : Std.HashMap UInt64 String.Pos.Raw := terms.foldl (init := {}) fun map t =>
+    match t.startPos with
+    | some pos => map.insert t.termInfo.expr.hash pos
+    | none => map
+
+  let traversalResult ← term.ctx.runMetaM lctx do
+    traverseExpr lctx term.termInfo.expr 0 0
+
+  if traversalResult.isEmpty then
+    log! s!"  returning none (no traversal results)"
     return none
 
+  let processedNodes ← processTraversalResults term lctx traversalResult exprPosMap baseLspPos bindings ctx.fileMap
+  log! s!"  processed {processedNodes.size} nodes"
+
   let definitionName := getDefinitionName infoTree
-  let dag := buildDag steps position definitionName
+  let dag := buildDag processedNodes position definitionName
   log! s!"  buildDag returned {dag.nodes.size} nodes, initialContext={dag.initialContext.size}"
 
   return some dag

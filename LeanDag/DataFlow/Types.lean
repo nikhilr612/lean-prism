@@ -50,11 +50,11 @@ def NodeKind.branchLabel : NodeKind → Option String
   | .conditionPart i => some s!"condition {i + 1}"
   | _ => none
 
-structure ProtoNode where
+structure RuleNode where
   kind : NodeKind
   expr : Expr
-  position : Option Nat := none
   parentIndex : Option Nat := none
+  edgeStrength : Nat := 2
   deriving Inhabited
 
 structure EnclosingBinder where
@@ -63,9 +63,8 @@ structure EnclosingBinder where
   deriving Inhabited
 
 structure DecomposeResult where
-  nodes : Array ProtoNode
+  nodes : Array RuleNode
   children : Option (Array (Expr × Nat × Array EnclosingBinder)) := none
-  displayExpr : Option Expr := none
   deriving Inhabited
 
 structure ParsedBinding where
@@ -75,40 +74,6 @@ structure ParsedBinding where
 
 instance : BEq ParsedBinding where
   beq b1 b2 := b1.fvarId == b2.fvarId
-
-structure ParsedTermStep where
-  expression : String
-  bindings : List ParsedBinding
-  expectedType : Option String
-  isBinder : Bool
-  position : Lsp.Position
-  depth : Nat
-  nodeKind : NodeKind := .result
-  isComplete : Bool := true
-  explicitParentIndex : Option Nat := none
-  originalIndex : Nat := 0
-  deriving Inhabited
-
-structure IntermediateNode where
-  nodeKind : NodeKind
-  expression : String
-  bindings : List ParsedBinding
-  parentBindings : List ParsedBinding
-  expectedType : Option String
-  position : Lsp.Position
-  depth : Nat
-  parentId : Option Nat
-  isComplete : Bool
-  deriving Inhabited
-
-structure TermParserContext where
-  binderCache : Std.HashMap FVarId Lsp.Position
-  fileUri : String
-  text : FileMap
-  position : Lsp.Position
-
-def TermParserContext.toNavigationContext (pctx : TermParserContext) : SearchExpression.NavigationContext :=
-  { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
 
 def getDefaultChildren (e : Expr) : Array Expr :=
   match e with
@@ -196,7 +161,7 @@ abbrev Rule := LeanDag.Rule DecomposeResult
 
 def Rule.simple (name : Name) (priority : Nat := 100)
     (appliesTo : Expr → Bool)
-    (decompose : Expr → LocalContext → MetaM (Option (Array ProtoNode))) : Rule :=
+    (decompose : Expr → LocalContext → MetaM (Option (Array RuleNode))) : Rule :=
   { name, priority, appliesTo
     run := fun e lctx => do
       match ← decompose e lctx with
@@ -205,7 +170,7 @@ def Rule.simple (name : Name) (priority : Nat := 100)
 
 def Rule.withChildren (name : Name) (priority : Nat := 100)
     (appliesTo : Expr → Bool)
-    (decompose : Expr → LocalContext → MetaM (Option (Array ProtoNode × Array (Expr × Nat × Array EnclosingBinder)))) : Rule :=
+    (decompose : Expr → LocalContext → MetaM (Option (Array RuleNode × Array (Expr × Nat × Array EnclosingBinder)))) : Rule :=
   { name, priority, appliesTo
     run := fun e lctx => do
       match ← decompose e lctx with
