@@ -60,8 +60,9 @@ def monadBindRule : EffectRule where
         let s := name.eraseMacroScopes.toString
         if s.isUserVisible && !s.isSyntheticParamName then some s else none
       | _ => none
+    let continuationLabel := bindingLabel.getD "then"
     return some { kind := "effectBind", stateEffect := .none, displayExpr := some ma,
-                  children := #[(ma, "data_flow", none), (f, "continuation", bindingLabel)] }
+                  children := #[(ma, "data_flow", some "expand"), (f, "continuation", some continuationLabel)] }
 
 def throwRule : EffectRule where
   name := `LeanDag.EffectFlow.MonadPatterns.throw
