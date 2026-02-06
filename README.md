@@ -1,4 +1,6 @@
-# Lean DAG
+# Lean-Prism
+
+(formerly lean-dag)
 
 **An LSP extension for Lean4 focused on proof and program state visualization.**
 
