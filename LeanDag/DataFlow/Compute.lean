@@ -75,21 +75,6 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOff
     | none => return []
   | none => return []
 
-/-! # Processed Node -/
-
-/-- A node after pretty-printing, ready for deduplication and graph building. -/
-structure ProcessedNode where
-  kind : NodeKind
-  expression : String
-  position : Lsp.Position
-  absParentIdx : Option Nat
-  edgeStrength : Nat
-  bindings : List ParsedBinding
-  expectedType : Option String
-  isComplete : Bool
-  origIdx : Nat
-  deriving Inhabited
-
 /-! # DAG Construction -/
 
 /-- Pretty-print a RuleNode using its enclosing binders for proper scoping. -/
@@ -108,122 +93,57 @@ def ppRuleNode (term : CollectedTerm) (lctx : LocalContext) (node : RuleNode)
     | none => ppGoalType term.ctx (← Meta.inferType substExpr)
   return (exprStr, typeStr)
 
-/-- Process traversal results into ProcessedNodes with pretty-printing. -/
-def processTraversalResults (term : CollectedTerm) (lctx : LocalContext)
+/-- Build GraphNodes directly from traversal results. -/
+def buildGraphNodes (term : CollectedTerm) (lctx : LocalContext)
     (traversalResult : TraversalResult) (exprPosMap : Std.HashMap UInt64 String.Pos.Raw)
     (baseLspPos : Lsp.Position) (bindings : List ParsedBinding) (text : FileMap)
-    : IO (Array ProcessedNode) := do
-  let mut result : Array ProcessedNode := #[]
-  let mut origIdx : Nat := 0
-  for (node, depth, absParentIdx, enclosingBinders) in traversalResult do
+    : IO (Array GraphNode) := do
+  let nodeData ← traversalResult.toArray.mapIdxM fun idx (node, depth, absParentIdx, enclosingBinders) => do
     let lspPos : Lsp.Position := match exprPosMap.get? node.expr.hash with
       | some pos => text.utf8PosToLspPos pos
       | none => ⟨baseLspPos.line + depth, baseLspPos.character⟩
     let (exprStr, typeStr) ← term.ctx.runMetaM lctx do
       ppRuleNode term lctx node enclosingBinders
-    result := result.push {
-      kind := node.kind
-      expression := exprStr
-      position := lspPos
-      absParentIdx
-      edgeStrength := node.edgeStrength
-      bindings
-      expectedType := some typeStr
-      isComplete := isCompleteExpr node.expr
-      origIdx
-    }
-    origIdx := origIdx + 1
-  return result
+    return (node.kind, exprStr, lspPos, absParentIdx, node.edgeStrength, typeStr, isCompleteExpr node.expr)
 
-/-- Sort nodes by position (line, then character). -/
-def sortByPosition (nodes : Array ProcessedNode) : Array ProcessedNode :=
-  nodes.insertionSort fun a b =>
-    a.position.line < b.position.line ||
-    (a.position.line == b.position.line && a.position.character < b.position.character)
-
-/-- Deduplicate nodes by (position, expression), returning mapping from old to new indices. -/
-def deduplicateNodes (nodes : Array ProcessedNode)
-    : Array ProcessedNode × Std.HashMap Nat Nat := Id.run do
-  let mut seen : Std.HashMap (Nat × Nat × String) Nat := {}
-  let mut result : Array ProcessedNode := #[]
-  let mut origToNew : Std.HashMap Nat Nat := {}
-  for node in nodes do
-    let key := (node.position.line, node.position.character, node.expression)
-    match seen.get? key with
-    | some existingIdx =>
-      origToNew := origToNew.insert node.origIdx existingIdx
-    | none =>
-      let newIdx := result.size
-      seen := seen.insert key newIdx
-      origToNew := origToNew.insert node.origIdx newIdx
-      result := result.push node
-  (result, origToNew)
-
-/-- Build GraphNodes directly from ProcessedNodes. -/
-def buildGraphNodes (nodes : Array ProcessedNode) (origToNew : Std.HashMap Nat Nat)
-    : Array GraphNode := Id.run do
-  -- Build parent→children map with edge strengths
+  -- Build parent→children map
   let mut childrenMap : Std.HashMap Nat (Array (Nat × Nat)) := {}
-  for h : i in [:nodes.size] do
-    let node := nodes[i]
-    if let some parentOrigIdx := node.absParentIdx then
-      if let some parentNewIdx := origToNew.get? parentOrigIdx then
-        let entry := (i, node.edgeStrength)
-        childrenMap := childrenMap.insert parentNewIdx
-          ((childrenMap.get? parentNewIdx |>.getD #[]).push entry)
+  for h : i in [:nodeData.size] do
+    let (_, _, _, absParentIdx, edgeStrength, _, _) := nodeData[i]
+    if let some parentIdx := absParentIdx then
+      let entry := (i, edgeStrength)
+      childrenMap := childrenMap.insert parentIdx
+        ((childrenMap.get? parentIdx |>.getD #[]).push entry)
 
   -- Build GraphNodes
-  nodes.mapIdx fun idx node =>
-    let parentId := node.absParentIdx.bind origToNew.get?
-    let parentBindings := parentId.bind (nodes[·]?) |>.map (·.bindings) |>.getD []
-    let depth := parentId.map (· + 1) |>.getD 0
+  return nodeData.mapIdx fun idx (kind, exprStr, lspPos, absParentIdx, _, typeStr, isComplete) =>
+    let parentBindings := absParentIdx.bind (fun _ => some bindings) |>.getD []
+    let depth := absParentIdx.map (· + 1) |>.getD 0
     let childrenWithStrength := childrenMap.get? idx |>.getD #[]
     let edges := childrenWithStrength.map fun (cid, strength) =>
       { target := cid
-        label := nodes[cid]?.map (·.kind.branchLabel) |>.join
+        label := nodeData[cid]?.map (·.1.branchLabel) |>.join
         kind := none
         strength := some strength
         attributes := Json.mkObj [] : GraphEdge }
     { id := idx
-      content := .plain node.expression
-      kind := s!"{node.kind}"
-      position := node.position
-      edges, parent := parentId, depth
+      content := .plain exprStr
+      kind := s!"{kind}"
+      position := lspPos
+      edges, parent := absParentIdx, depth
       metadata := Json.mkObj [
         ("bindings_before", bindingsToJson (parentBindings.map (·.binding)).toArray),
-        ("bindings_after", bindingsToJson (node.bindings.map (·.binding)).toArray),
-        ("new_binding_indices", Json.arr (newBindingIndices parentBindings node.bindings |>.map toJson)),
-        ("expected_type", node.expectedType.getD ""),
-        ("is_complete", node.isComplete),
-        ("branch_label", node.kind.branchLabel.getD "")
+        ("bindings_after", bindingsToJson (bindings.map (·.binding)).toArray),
+        ("new_binding_indices", Json.arr (newBindingIndices parentBindings bindings |>.map toJson)),
+        ("expected_type", typeStr),
+        ("is_complete", isComplete),
+        ("branch_label", kind.branchLabel.getD "")
       ] }
 
-/-- Extract initial context (function parameters) from first node. -/
-def extractInitialContext (nodes : Array ProcessedNode) : Array LocalBinding :=
-  nodes[0]?.map (·.bindings.map (·.binding) |>.toArray.filter fun b =>
+/-- Extract initial context (function parameters) from bindings. -/
+def extractInitialContext (bindings : List ParsedBinding) : Array LocalBinding :=
+  bindings.map (·.binding) |>.toArray.filter fun b =>
     b.bindingKind == .funParam && !b.name.any (· == '✝') && b.name.isUserVisible
-  ) |>.getD #[]
-
-/-- Build GenericDag from ProcessedNodes. -/
-def buildDag (nodes : Array ProcessedNode) (position : Lsp.Position) (definitionName : Option String)
-    : GenericDag :=
-  if nodes.isEmpty then
-    { displayStyle := .dataflow, nodes := #[], metadata := Json.mkObj [] }
-  else Id.run do
-    let sorted := sortByPosition nodes
-    let (deduped, origToNew) := deduplicateNodes sorted
-    let graphNodes := buildGraphNodes deduped origToNew
-    return {
-      displayStyle := .dataflow
-      nodes := graphNodes
-      rootNodeId := if graphNodes.isEmpty then none else some 0
-      currentNodeId := findCurrentNodeId graphNodes position
-      initialContext := extractInitialContext deduped
-      definitionName
-      definitionType := deduped[0]?.bind (·.expectedType) |>.map .plain
-      orphans := #[]
-      metadata := Json.mkObj []
-    }
 
 /-! # Main Entry Point -/
 
@@ -264,13 +184,22 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     log! s!"  returning none (no traversal results)"
     return none
 
-  let processedNodes ← processTraversalResults term lctx traversalResult exprPosMap baseLspPos bindings ctx.fileMap
-  log! s!"  processed {processedNodes.size} nodes"
+  let graphNodes ← buildGraphNodes term lctx traversalResult exprPosMap baseLspPos bindings ctx.fileMap
+  log! s!"  built {graphNodes.size} nodes"
 
   let definitionName := getDefinitionName infoTree
-  let dag := buildDag processedNodes position definitionName
-  log! s!"  buildDag returned {dag.nodes.size} nodes, initialContext={dag.initialContext.size}"
+  let expectedType := graphNodes[0]?.bind (·.metadata.getObjValAs? String "expected_type" |>.toOption)
 
-  return some dag
+  return some {
+    displayStyle := .dataflow
+    nodes := graphNodes
+    rootNodeId := if graphNodes.isEmpty then none else some 0
+    currentNodeId := findCurrentNodeId graphNodes position
+    initialContext := extractInitialContext bindings
+    definitionName
+    definitionType := expectedType.map .plain
+    orphans := #[]
+    metadata := Json.mkObj []
+  }
 
 end LeanDag.DataFlow
