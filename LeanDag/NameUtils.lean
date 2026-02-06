@@ -51,8 +51,8 @@ def getBlockName (tree : InfoTree) : Option String :=
     | _ => acc
   names.head?
 
-/-- Extract the block kind (theorem, lemma, def, etc.) from the InfoTree.
-    Returns the keyword of the enclosing command declaration. -/
+/-- Extract the block kind (theorem, lemma, definition, etc.) from the InfoTree.
+    Returns the last component of the syntax kind name. -/
 def getBlockKind (tree : InfoTree) : Option String :=
   let kinds := tree.collectNodesBottomUp fun _ctx i _cs acc =>
     match i with
@@ -62,10 +62,7 @@ def getBlockKind (tree : InfoTree) : Option String :=
       let declStx := ci.stx.getArg 1
       let kindName := declStx.getKind.toString
       -- Extract last component: "Lean.Parser.Command.definition" -> "definition"
-      let parts := kindName.splitOn "."
-      match parts.getLast? with
-      | some "definition" => "def" :: acc
-      | some "classInductive" => "class" :: acc
+      match kindName.splitOn "." |>.getLast? with
       | some kind => kind :: acc
       | none => acc
     | _ => acc
