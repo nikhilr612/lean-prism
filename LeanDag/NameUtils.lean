@@ -57,9 +57,17 @@ def getBlockKind (tree : InfoTree) : Option String :=
   let kinds := tree.collectNodesBottomUp fun _ctx i _cs acc =>
     match i with
     | .ofCommandInfo ci =>
-      let keyword := ci.stx.getArg 0
-      let atomVal := keyword.getAtomVal
-      if atomVal.isEmpty then acc else atomVal :: acc
+      -- The declaration command has structure: [modifiers, actualDecl, ...]
+      -- where actualDecl's kind tells us what type of declaration it is
+      let declStx := ci.stx.getArg 1
+      let kindName := declStx.getKind.toString
+      -- Extract last component: "Lean.Parser.Command.definition" -> "definition"
+      let parts := kindName.splitOn "."
+      match parts.getLast? with
+      | some "definition" => "def" :: acc
+      | some "classInductive" => "class" :: acc
+      | some kind => kind :: acc
+      | none => acc
     | _ => acc
   kinds.head?
 
