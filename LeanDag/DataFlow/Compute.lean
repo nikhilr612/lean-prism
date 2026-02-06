@@ -32,13 +32,16 @@ def ppGoalType (ctx : ContextInfo) (ty : Expr) : MetaM String :=
 
 private def maxTraverseDepth : Nat := 20
 
-/-- Result of traversing an expression: (node, depth, absolute parent index). -/
-abbrev TraversalResult := List (ProtoNode × Nat × Option Nat)
+/-- Result of traversing an expression: (node, depth, absolute parent index, enclosing binders). -/
+abbrev TraversalResult := List (ProtoNode × Nat × Option Nat × Array EnclosingBinder)
 
 /-- Recursively traverse an expression using rule-based decomposition.
-    Returns a list of (ProtoNode, depth, absoluteParentIndex) tuples.
-    The baseOffset is used to convert relative parentIndex to absolute. -/
+    Returns a list of (ProtoNode, depth, absoluteParentIndex, enclosingBinders) tuples.
+    The baseOffset is used to convert relative parentIndex to absolute.
+    The inheritedParent is used to connect the root node of this traversal to its parent.
+    The enclosingBinders are lambda parameters from outer scopes needed for pretty-printing. -/
 partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOffset : Nat)
+    (inheritedParent : Option Nat := none) (enclosingBinders : Array EnclosingBinder := #[])
     : MetaM TraversalResult := do
   if depth >= maxTraverseDepth then return []
 
@@ -47,18 +50,24 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOff
     match ← rule.decompose e lctx with
     | some result =>
       -- Convert relative parentIndex to absolute for each node
+      -- Root nodes (parentIndex = none) inherit the parent from the caller
       let nodesWithAbsParent := result.nodes.toList.mapIdx fun _ node =>
-        let absParentIdx := node.parentIndex.map (· + baseOffset)
-        (node, depth, absParentIdx)
+        let absParentIdx := match node.parentIndex with
+          | some idx => some (idx + baseOffset)
+          | none => inheritedParent
+        (node, depth, absParentIdx, enclosingBinders)
 
       -- New offset for children includes all nodes from this decomposition
       let newOffset := baseOffset + result.nodes.size
 
-      -- Recursively traverse children
+      -- Recursively traverse children, each child's root connects to its specified parent
+      -- Each child may add more enclosing binders from lambdas it unwraps
       let childResults ← match result.children with
         | some children =>
-          children.toList.foldlM (init := ([], newOffset)) fun (acc, offset) child => do
-            let childNodes ← traverseExpr lctx child (depth + 1) offset
+          children.toList.foldlM (init := ([], newOffset)) fun (acc, offset) (child, parentIdx, childBinders) => do
+            let absParentIdx := parentIdx + baseOffset
+            let allBinders := enclosingBinders ++ childBinders
+            let childNodes ← traverseExpr lctx child (depth + 1) offset (some absParentIdx) allBinders
             let nextOffset := offset + childNodes.length
             return (acc ++ childNodes, nextOffset)
         | none => pure ([], newOffset)
@@ -76,12 +85,9 @@ def collectTermInfosPure (pctx : TermParserContext) (terms : Array CollectedTerm
 
   log! s!"  [collectTermInfosPure] rules.size={rules.size}, terms.size={terms.size}"
 
-  -- Debug: find terms that match rules
+  -- Filter terms that match rules (for debugging)
   let matchingTerms := terms.filter fun t => anyRuleApplies rules t.termInfo.expr
-  log! s!"  [collectTermInfosPure] matchingTerms.size={matchingTerms.size}"
-  for term in matchingTerms.take 3 do
-    let exprKind := term.termInfo.expr.ctorName
-    log! s!"  [collectTermInfosPure] MATCHING term kind={exprKind}"
+  log! s!"  [collectTermInfosPure] rules.size={rules.size}, matchingTerms.size={matchingTerms.size}"
 
   -- Find outermost matching expression using shared utility
   let some term := findOutermostTerm terms pctx.text pctx.position (anyRuleApplies rules ·)
@@ -107,16 +113,31 @@ def collectTermInfosPure (pctx : TermParserContext) (terms : Array CollectedTerm
     traverseExpr lctx term.termInfo.expr 0 0
 
   -- Convert ProtoNodes to ParsedTermSteps
-  let toStep := fun (node : ProtoNode) (depth : Nat) (absParentIdx : Option Nat) (origIdx : Nat) => do
+  let toStep := fun (node : ProtoNode) (depth : Nat) (absParentIdx : Option Nat)
+      (enclosingBinders : Array EnclosingBinder) (origIdx : Nat) => do
     -- Try to find real position from expression position map, fall back to depth-based
     let lspPos : Lsp.Position := match exprPosMap.get? node.expr.hash with
       | some pos => pctx.text.utf8PosToLspPos pos
       | none => ⟨baseLspPos.line + depth, baseLspPos.character⟩
+    -- Extend local context with enclosing binders and substitute bvars for proper pretty-printing
     let (exprStr, typeStr) ← term.ctx.runMetaM lctx do
-      let exprStr ← ppExprStr ppCtx node.expr
+      -- Add enclosing binders to local context and collect the fvars
+      -- Binders are ordered outer-to-inner, so bvar #0 maps to the last (innermost) binder
+      let (extendedLctx, fvars) ← enclosingBinders.foldlM (init := (lctx, #[])) fun (ctx, fvs) binder => do
+        let fvarId ← mkFreshFVarId
+        let newCtx := ctx.mkLocalDecl fvarId binder.name binder.type
+        return (newCtx, fvs.push (.fvar fvarId))
+      -- Substitute loose bvars with the corresponding fvars
+      -- bvar #0 is the innermost, which corresponds to the last fvar
+      let substExpr := if enclosingBinders.isEmpty then node.expr
+        else node.expr.instantiate (fvars.reverse)
+      let extendedPpCtx := term.ctx.toPPContext extendedLctx
+      let exprStr ← ppExprStr extendedPpCtx substExpr
       let typeStr ← match term.termInfo.expectedType? with
         | some ty => ppGoalType term.ctx ty
-        | none => ppGoalType term.ctx (← Meta.inferType node.expr)
+        | none =>
+          -- Use the substituted expression for type inference too
+          ppGoalType term.ctx (← Meta.inferType substExpr)
       return (exprStr, typeStr)
     return { expression := exprStr, bindings, expectedType := some typeStr, isBinder := false,
              position := lspPos, depth, nodeKind := node.kind, isComplete := isCompleteExpr node.expr,
@@ -124,8 +145,8 @@ def collectTermInfosPure (pctx : TermParserContext) (terms : Array CollectedTerm
 
   let mut result : List ParsedTermStep := []
   let mut origIdx : Nat := 0
-  for (node, depth, absParentIdx) in traversalResult do
-    let step ← toStep node depth absParentIdx origIdx
+  for (node, depth, absParentIdx, enclosingBinders) in traversalResult do
+    let step ← toStep node depth absParentIdx enclosingBinders origIdx
     result := step :: result
     origIdx := origIdx + 1
 

@@ -63,10 +63,13 @@ def Rule.simple (name : Name) (priority : Nat := 100)
       | some nodes => return some { nodes, children := none }
       | none => return none }
 
-/-- Create a rule that handles an expression and specifies explicit children. -/
+/-- Create a rule that handles an expression and specifies explicit children.
+    Children are (Expr, parentIndex, enclosingBinders) triples where:
+    - parentIndex is the index of the parent node in `nodes`
+    - enclosingBinders are lambda parameters that should be in scope for the child -/
 def Rule.withChildren (name : Name) (priority : Nat := 100)
     (appliesTo : Expr → Bool)
-    (decompose : Expr → LocalContext → MetaM (Option (Array ProtoNode × Array Expr))) : Rule :=
+    (decompose : Expr → LocalContext → MetaM (Option (Array ProtoNode × Array (Expr × Nat × Array EnclosingBinder)))) : Rule :=
   { name, priority, appliesTo
     decompose := fun e lctx => do
       match ← decompose e lctx with

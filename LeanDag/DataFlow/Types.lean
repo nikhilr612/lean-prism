@@ -68,10 +68,19 @@ structure ProtoNode where
   parentIndex : Option Nat := none
   deriving Inhabited
 
-/-- Result of decomposing an expression. -/
+/-- A binder from an enclosing lambda/let that needs to be in scope for pretty-printing. -/
+structure EnclosingBinder where
+  name : Name
+  type : Expr
+  deriving Inhabited
+
+/-- Result of decomposing an expression.
+    `children` contains (expression, parentIndex, enclosingBinders) triples where:
+    - parentIndex is the index within `nodes` that the child's root should connect to
+    - enclosingBinders are lambda parameters that should be in scope for the child -/
 structure DecomposeResult where
   nodes : Array ProtoNode
-  children : Option (Array Expr) := none
+  children : Option (Array (Expr × Nat × Array EnclosingBinder)) := none
   displayExpr : Option Expr := none
   deriving Inhabited
 

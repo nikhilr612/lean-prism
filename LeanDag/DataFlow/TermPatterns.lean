@@ -129,9 +129,12 @@ def letRule : Rule where
   appliesTo e := e.isLet
   decompose e _ := do
     match e with
-    | .letE name _ value body _ =>
+    | .letE name ty value body _ =>
       let nodes := #[{ kind := .binding name, expr := value : ProtoNode }]
-      return some { nodes, children := some #[body] }
+      -- Body's root connects to the binding node (index 0)
+      -- Add the let-bound variable as an enclosing binder
+      let binder : EnclosingBinder := { name, type := ty }
+      return some { nodes, children := some #[(body, 0, #[binder])] }
     | _ => return none
 
 /-- Rule for lambda abstractions: `fun x => body`
@@ -143,9 +146,12 @@ def lambdaRule : Rule where
   appliesTo e := e.isLambda && !isElaborationLambda e
   decompose e _ := do
     match e with
-    | .lam name _ body _ =>
+    | .lam name ty body _ =>
       let nodes := #[{ kind := .lambda name, expr := e : ProtoNode }]
-      return some { nodes, children := some #[body] }
+      -- Body's root connects to the lambda node (index 0)
+      -- Add the lambda parameter as an enclosing binder
+      let binder : EnclosingBinder := { name, type := ty }
+      return some { nodes, children := some #[(body, 0, #[binder])] }
     | _ => return none
 
 /-- Rule for if-then-else expressions. -/
@@ -176,7 +182,11 @@ def ifThenElseRule : Rule where
         { kind := .branch "else", expr := elseBr, parentIndex := some branchParentIdx }
 
       let allNodes := condNodes ++ #[thenNode, elseNode]
-      return some { nodes := allNodes, children := some #[thenBr, elseBr] }
+      -- Then and else bodies connect to their respective branch nodes
+      -- No new binders are introduced by if-then-else
+      let thenIdx := condNodes.size  -- Index of thenNode
+      let elseIdx := condNodes.size + 1  -- Index of elseNode
+      return some { nodes := allNodes, children := some #[(thenBr, thenIdx, #[]), (elseBr, elseIdx, #[])] }
     | none => return none
 
 /-- Rule for boolean conjunction (&&).
@@ -191,9 +201,20 @@ def conjunctionRule : Rule where
     let parts := flattenConjunction e
     let nodes : Array ProtoNode := parts.toArray.mapIdx fun i part =>
       { kind := .conditionPart i, expr := part }
-    return some { nodes, children := some #[] }  -- No further recursion into parts
+    return some { nodes, children := none }  -- No further recursion into parts
 
-/-- Rule for match expressions. -/
+/-- Extract the innermost body and all lambda binders from a lambda expression. -/
+private partial def getLambdaBodyAndBinders (e : Expr) : Expr × Array EnclosingBinder :=
+  go e #[]
+where
+  go : Expr → Array EnclosingBinder → Expr × Array EnclosingBinder
+    | .lam name ty body _, binders => go body (binders.push { name, type := ty })
+    | e, binders => (e, binders)
+
+/-- Rule for match expressions.
+    Stores the full lambda for display (preserving parameter names) while
+    returning the body for child traversal (to process nested structures).
+    Passes lambda parameters as enclosing binders for proper pretty-printing. -/
 def matchRule : Rule where
   name := `LeanDag.DataFlow.TermPatterns.match
   priority := 90
@@ -210,13 +231,20 @@ def matchRule : Rule where
       nodes := nodes.push { kind := .matchScrutinee, expr := scrut }
 
     -- Add arm nodes - parent is the scrutinee (index 0)
+    -- Store full lambda for display, extract body and binders for child traversal
     let scrutineeIdx : Option Nat := if scrutinee.isSome then some 0 else none
+    let mut armChildren : Array (Expr × Nat × Array EnclosingBinder) := #[]
     for h : i in [:arms.size] do
       let arm := arms[i]
+      let (body, binders) := getLambdaBodyAndBinders arm
       let label := s!"arm {i + 1}"
+      let nodeIdx := nodes.size
+      -- Use full lambda for display to preserve parameter names
       nodes := nodes.push { kind := .branch label, expr := arm, parentIndex := scrutineeIdx }
+      -- Use body for child traversal, pass lambda parameters as enclosing binders
+      armChildren := armChildren.push (body, nodeIdx, binders)
 
-    return some { nodes, children := some arms }
+    return some { nodes, children := some armChildren }
 
 /-! ## Rule Registration -/
 

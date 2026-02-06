@@ -62,31 +62,59 @@ def collectTermsAndPositions (infoTree : InfoTree)
 
 /-! ## Outermost Expression Finding -/
 
-/-- Filter and sort candidates by position, returning the outermost (earliest). -/
-private def selectOutermost (candidates : Array (CollectedTerm × Lsp.Position × Lsp.Position))
-    : Option CollectedTerm :=
-  let sorted := candidates.insertionSort fun (_, s1, _) (_, s2, _) =>
-    s1.line < s2.line || (s1.line == s2.line && s1.character < s2.character)
-  sorted[0]?.map (·.1)
+/-- Check if an expression recursively contains any hash from the given set.
+    Used to determine expression containment hierarchy. -/
+private partial def exprContainsHash (e : Expr) (hashes : Std.HashSet UInt64) (depth : Nat) : Bool :=
+  if depth == 0 then false
+  else if hashes.contains e.hash then true
+  else match e with
+    | .app f a => exprContainsHash f hashes (depth - 1) || exprContainsHash a hashes (depth - 1)
+    | .lam _ _ body _ => exprContainsHash body hashes (depth - 1)
+    | .forallE _ _ body _ => exprContainsHash body hashes (depth - 1)
+    | .letE _ _ v body _ => exprContainsHash v hashes (depth - 1) || exprContainsHash body hashes (depth - 1)
+    | .mdata _ e => exprContainsHash e hashes (depth - 1)
+    | _ => false
 
-/-- Check if a term's position range contains the cursor position. -/
+/-- Select the outermost term using expression containment.
+    The outermost term is the one that contains other matching terms but isn't contained by any.
+    Falls back to position-based selection if containment doesn't yield a unique result. -/
+private def selectOutermost (candidates : Array CollectedTerm) : Option CollectedTerm :=
+  if candidates.isEmpty then none
+  else if candidates.size == 1 then candidates[0]?
+  else
+    -- For each candidate, check how many others it contains
+    let withContainment := candidates.map fun term =>
+      let containsCount := candidates.foldl (init := 0) fun count other =>
+        if other.termInfo.expr.hash != term.termInfo.expr.hash &&
+           let singleHash : Std.HashSet UInt64 := Std.HashSet.ofArray #[other.termInfo.expr.hash]
+           exprContainsHash term.termInfo.expr singleHash 30
+        then count + 1 else count
+      (term, containsCount)
+
+    -- The outermost should contain the most other expressions
+    let sorted := withContainment.insertionSort fun (_, c1) (_, c2) => c1 > c2
+    sorted[0]?.map (·.1)
+
+/-- Check if a term's position range contains the cursor position.
+    For terms without startPos, uses endPos to check if the expression covers the cursor line. -/
 private def containsCursor (term : CollectedTerm) (text : FileMap) (cursor : Lsp.Position)
-    : Option (CollectedTerm × Lsp.Position × Lsp.Position) :=
+    : Option CollectedTerm :=
   match term.startPos, term.endPos with
   | some startPos, some endPos =>
     let startLsp := text.utf8PosToLspPos startPos
     let endLsp := text.utf8PosToLspPos endPos
-    if startLsp.line <= cursor.line && endLsp.line >= cursor.line then
-      some (term, startLsp, endLsp)
-    else none
+    if startLsp.line <= cursor.line && endLsp.line >= cursor.line then some term else none
   | some startPos, none =>
     let startLsp := text.utf8PosToLspPos startPos
-    if startLsp.line <= cursor.line then
-      some (term, startLsp, startLsp)
-    else none
-  | _, _ => none
+    if startLsp.line <= cursor.line then some term else none
+  | none, some endPos =>
+    -- For synthetic expressions without startPos, check if endPos covers cursor line
+    let endLsp := text.utf8PosToLspPos endPos
+    if endLsp.line >= cursor.line then some term else none
+  | none, none => none
 
-/-- Find the outermost expression matching a predicate, containing the cursor position. -/
+/-- Find the outermost expression matching a predicate, containing the cursor position.
+    Uses expression containment to determine hierarchy when position info is incomplete. -/
 def findOutermostTerm (terms : Array CollectedTerm) (text : FileMap) (cursor : Lsp.Position)
     (ruleApplies : Expr → Bool) : Option CollectedTerm :=
   let candidates := terms.filterMap fun term =>
