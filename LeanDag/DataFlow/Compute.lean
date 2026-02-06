@@ -32,28 +32,38 @@ def ppGoalType (ctx : ContextInfo) (ty : Expr) : MetaM String :=
 
 private def maxTraverseDepth : Nat := 20
 
+/-- Result of traversing an expression: (node, depth, absolute parent index). -/
+abbrev TraversalResult := List (ProtoNode × Nat × Option Nat)
+
 /-- Recursively traverse an expression using rule-based decomposition.
-    Returns a list of (ProtoNode, depth) pairs for all decomposed nodes. -/
-partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat)
-    : MetaM (List (ProtoNode × Nat)) := do
+    Returns a list of (ProtoNode, depth, absoluteParentIndex) tuples.
+    The baseOffset is used to convert relative parentIndex to absolute. -/
+partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOffset : Nat)
+    : MetaM TraversalResult := do
   if depth >= maxTraverseDepth then return []
 
   match ← findRule e with
   | some rule =>
     match ← rule.decompose e lctx with
     | some result =>
-      -- Collect nodes from this decomposition
-      let nodesWithDepth := result.nodes.toList.map (·, depth)
+      -- Convert relative parentIndex to absolute for each node
+      let nodesWithAbsParent := result.nodes.toList.mapIdx fun _ node =>
+        let absParentIdx := node.parentIndex.map (· + baseOffset)
+        (node, depth, absParentIdx)
+
+      -- New offset for children includes all nodes from this decomposition
+      let newOffset := baseOffset + result.nodes.size
 
       -- Recursively traverse children
       let childResults ← match result.children with
         | some children =>
-          children.toList.foldlM (init := []) fun acc child => do
-            let childNodes ← traverseExpr lctx child (depth + 1)
-            return acc ++ childNodes
-        | none => pure []
+          children.toList.foldlM (init := ([], newOffset)) fun (acc, offset) child => do
+            let childNodes ← traverseExpr lctx child (depth + 1) offset
+            let nextOffset := offset + childNodes.length
+            return (acc ++ childNodes, nextOffset)
+        | none => pure ([], newOffset)
 
-      return nodesWithDepth ++ childResults
+      return nodesWithAbsParent ++ childResults.1
     | none => return []
   | none => return []
 
@@ -86,25 +96,38 @@ def collectTermInfosPure (pctx : TermParserContext) (terms : Array CollectedTerm
     | some pos => pctx.text.utf8PosToLspPos pos
     | none => ⟨0, 0⟩
 
+  -- Build expression position map from all collected terms
+  let exprPosMap : Std.HashMap UInt64 String.Pos.Raw := terms.foldl (init := {}) fun map t =>
+    match t.startPos with
+    | some pos => map.insert t.termInfo.expr.hash pos
+    | none => map
+
   -- Traverse the expression tree using rules
-  let nodesWithDepth ← term.ctx.runMetaM lctx do
-    traverseExpr lctx term.termInfo.expr 0
+  let traversalResult ← term.ctx.runMetaM lctx do
+    traverseExpr lctx term.termInfo.expr 0 0
 
   -- Convert ProtoNodes to ParsedTermSteps
-  let toStep := fun (node : ProtoNode) (depth : Nat) => do
-    let lspPos : Lsp.Position := ⟨baseLspPos.line + depth, baseLspPos.character⟩
+  let toStep := fun (node : ProtoNode) (depth : Nat) (absParentIdx : Option Nat) (origIdx : Nat) => do
+    -- Try to find real position from expression position map, fall back to depth-based
+    let lspPos : Lsp.Position := match exprPosMap.get? node.expr.hash with
+      | some pos => pctx.text.utf8PosToLspPos pos
+      | none => ⟨baseLspPos.line + depth, baseLspPos.character⟩
     let (exprStr, typeStr) ← term.ctx.runMetaM lctx do
       let exprStr ← ppExprStr ppCtx node.expr
       let typeStr ← match term.termInfo.expectedType? with
         | some ty => ppGoalType term.ctx ty
         | none => ppGoalType term.ctx (← Meta.inferType node.expr)
       return (exprStr, typeStr)
-    return (ParsedTermStep.mk exprStr bindings (some typeStr) false lspPos depth node.kind (isCompleteExpr node.expr))
+    return { expression := exprStr, bindings, expectedType := some typeStr, isBinder := false,
+             position := lspPos, depth, nodeKind := node.kind, isComplete := isCompleteExpr node.expr,
+             explicitParentIndex := absParentIdx, originalIndex := origIdx : ParsedTermStep }
 
   let mut result : List ParsedTermStep := []
-  for (node, depth) in nodesWithDepth do
-    let step ← toStep node depth
+  let mut origIdx : Nat := 0
+  for (node, depth, absParentIdx) in traversalResult do
+    let step ← toStep node depth absParentIdx origIdx
     result := step :: result
+    origIdx := origIdx + 1
 
   return result
 
@@ -116,81 +139,39 @@ def sortByPosition (steps : List ParsedTermStep) : Array ParsedTermStep :=
     a.position.line < b.position.line ||
     (a.position.line == b.position.line && a.position.character < b.position.character)
 
-/-- Deduplicate steps by (position, expression). -/
-def deduplicateSteps (steps : Array ParsedTermStep) : Array ParsedTermStep :=
-  let (_, result) : Std.HashSet (Nat × Nat × String) × Array ParsedTermStep :=
-    steps.foldl (init := ({}, #[])) fun (seen, result) step =>
-      let key := (step.position.line, step.position.character, step.expression)
-      if seen.contains key then (seen, result)
-      else (seen.insert key, result.push step)
-  result
+/-- Deduplicate steps by (position, expression), returning mapping from old to new indices. -/
+def deduplicateSteps (steps : Array ParsedTermStep)
+    : Array ParsedTermStep × Std.HashMap Nat Nat := Id.run do
+  let mut seen : Std.HashMap (Nat × Nat × String) Nat := {}
+  let mut result : Array ParsedTermStep := #[]
+  let mut origToNew : Std.HashMap Nat Nat := {}
 
-/-- Build parent relationships for intermediate nodes. -/
-def buildIntermediateNodes (steps : Array ParsedTermStep) : Array IntermediateNode := Id.run do
-  let mut nodes : Array IntermediateNode := #[]
-  let mut parentStack : List (Nat × List ParsedBinding) := []
-  let mut lastConditionId : Option Nat := none
-  let mut lastConditionPartId : Option Nat := none
+  for step in steps do
+    let key := (step.position.line, step.position.character, step.expression)
+    match seen.get? key with
+    | some existingIdx =>
+      -- Duplicate: map this original index to the existing node's new index
+      origToNew := origToNew.insert step.originalIndex existingIdx
+    | none =>
+      let newIdx := result.size
+      seen := seen.insert key newIdx
+      origToNew := origToNew.insert step.originalIndex newIdx
+      result := result.push step
 
-  for h : idx in [:steps.size] do
-    let step := steps[idx]
-    let mut parentId : Option Nat := none
-    let mut parentBindings : List ParsedBinding := []
-    let mut depth := parentStack.length
+  (result, origToNew)
 
-    match step.nodeKind with
-    | .conditionPart _ =>
-      match lastConditionPartId with
-      | some pid =>
-        parentId := some pid
-        depth := nodes[pid]?.map (·.depth + 1) |>.getD depth
-        parentBindings := step.bindings
-      | none =>
-        for (pid, pb) in parentStack do
-          if pb.length <= step.bindings.length then
-            parentId := some pid; parentBindings := pb; break
-      lastConditionPartId := some idx
-
-    | .condition =>
-      match lastConditionPartId with
-      | some pid =>
-        parentId := some pid
-        depth := nodes[pid]?.map (·.depth + 1) |>.getD depth
-        parentBindings := step.bindings
-      | none =>
-        for (pid, pb) in parentStack do
-          if pb.length <= step.bindings.length then
-            parentId := some pid; parentBindings := pb; break
-      lastConditionId := some idx
-      lastConditionPartId := none
-
-    | .branch _ =>
-      parentId := lastConditionId
-      depth := lastConditionId.bind (fun i => nodes[i]?) |>.map (·.depth + 1) |>.getD depth
-      parentBindings := step.bindings
-
-    | .matchScrutinee =>
-      for (pid, pb) in parentStack do
-        if pb.length <= step.bindings.length then
-          parentId := some pid; parentBindings := pb; break
-      lastConditionId := some idx
-
-    | _ =>
-      for (pid, pb) in parentStack do
-        if pb.length <= step.bindings.length then
-          parentId := some pid; parentBindings := pb; break
-
-    nodes := nodes.push {
-      nodeKind := step.nodeKind, expression := step.expression
-      bindings := step.bindings, parentBindings, expectedType := step.expectedType
-      position := step.position, depth, parentId
-      isComplete := step.isComplete
-    }
-
-    if step.nodeKind.affectsParentStack then
-      parentStack := (idx, step.bindings) :: parentStack
-
-  return nodes
+/-- Build parent relationships for intermediate nodes using explicit parent indices from rules. -/
+def buildIntermediateNodes (steps : Array ParsedTermStep) (origToNew : Std.HashMap Nat Nat)
+    : Array IntermediateNode :=
+  steps.mapIdx fun _ step =>
+    -- Look up parent: first find the original parent's new index via the mapping
+    let parentId := step.explicitParentIndex.bind origToNew.get?
+    let parentBindings := parentId.bind (steps[·]?) |>.map (·.bindings) |>.getD []
+    let depth := parentId.map (· + 1) |>.getD 0
+    { nodeKind := step.nodeKind, expression := step.expression
+      bindings := step.bindings, parentBindings
+      expectedType := step.expectedType, position := step.position
+      depth, parentId, isComplete := step.isComplete }
 
 /-- Build child map from intermediate nodes. -/
 def buildChildrenMap (nodes : Array IntermediateNode) : Std.HashMap Nat (Array Nat) :=
@@ -233,8 +214,8 @@ def buildDag (steps : List ParsedTermStep) (position : Lsp.Position) (definition
   if steps.isEmpty then
     { displayStyle := .dataflow, nodes := #[], metadata := Json.mkObj [] }
   else Id.run do
-    let dedupedSteps := deduplicateSteps (sortByPosition steps)
-    let intermediateNodes := buildIntermediateNodes dedupedSteps
+    let (dedupedSteps, origToNew) := deduplicateSteps (sortByPosition steps)
+    let intermediateNodes := buildIntermediateNodes dedupedSteps origToNew
     let childrenMap := buildChildrenMap intermediateNodes
     let graphNodes := buildGraphNodes intermediateNodes childrenMap
 

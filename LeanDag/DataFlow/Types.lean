@@ -65,6 +65,7 @@ structure ProtoNode where
   kind : NodeKind
   expr : Expr
   position : Option Nat := none
+  parentIndex : Option Nat := none
   deriving Inhabited
 
 /-- Result of decomposing an expression. -/
@@ -95,6 +96,8 @@ structure ParsedTermStep where
   depth : Nat
   nodeKind : NodeKind := .result
   isComplete : Bool := true
+  explicitParentIndex : Option Nat := none
+  originalIndex : Nat := 0
   deriving Inhabited
 
 /-- Intermediate node during DAG construction. -/

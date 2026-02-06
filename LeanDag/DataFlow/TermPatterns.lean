@@ -161,18 +161,21 @@ def ifThenElseRule : Rule where
       let boolCond := extractBoolCondition cond
       let condParts := flattenConjunction boolCond
 
-      -- Create condition part nodes
+      -- Create condition part nodes with chained parent indices
       let condNodes : Array ProtoNode := condParts.toArray.mapIdx fun i part =>
-        { kind := .conditionPart i, expr := part }
+        { kind := .conditionPart i, expr := part
+          parentIndex := if i == 0 then none else some (i - 1) }
 
-      -- Main condition node
-      let condNode : ProtoNode := { kind := .condition, expr := cond }
+      -- Index where branches will point to (last condition part, or 0 if only one part)
+      let branchParentIdx := condNodes.size - 1
 
-      -- Branch nodes
-      let thenNode : ProtoNode := { kind := .branch "then", expr := thenBr }
-      let elseNode : ProtoNode := { kind := .branch "else", expr := elseBr }
+      -- Branch nodes - parent is the last condition part
+      let thenNode : ProtoNode :=
+        { kind := .branch "then", expr := thenBr, parentIndex := some branchParentIdx }
+      let elseNode : ProtoNode :=
+        { kind := .branch "else", expr := elseBr, parentIndex := some branchParentIdx }
 
-      let allNodes := condNodes ++ #[condNode, thenNode, elseNode]
+      let allNodes := condNodes ++ #[thenNode, elseNode]
       return some { nodes := allNodes, children := some #[thenBr, elseBr] }
     | none => return none
 
@@ -202,15 +205,16 @@ def matchRule : Rule where
 
     let mut nodes : Array ProtoNode := #[]
 
-    -- Add scrutinee node
+    -- Add scrutinee node (index 0)
     if let some scrut := scrutinee then
       nodes := nodes.push { kind := .matchScrutinee, expr := scrut }
 
-    -- Add arm nodes (each arm is typically a lambda)
+    -- Add arm nodes - parent is the scrutinee (index 0)
+    let scrutineeIdx : Option Nat := if scrutinee.isSome then some 0 else none
     for h : i in [:arms.size] do
       let arm := arms[i]
       let label := s!"arm {i + 1}"
-      nodes := nodes.push { kind := .branch label, expr := arm }
+      nodes := nodes.push { kind := .branch label, expr := arm, parentIndex := scrutineeIdx }
 
     return some { nodes, children := some arms }
 
