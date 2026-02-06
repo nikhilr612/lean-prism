@@ -1,13 +1,13 @@
-import LeanDag.LspServer
-import LeanDag.Environment
+import LeanPrism.LspServer
+import LeanPrism.Environment
 
 def main (args : List String) : IO UInt32 := do
-  IO.eprintln s!"[LeanDag] Starting with args: {args}"
-  LeanDag.Environment.initEnvironment
+  IO.eprintln s!"[LeanPrism] Starting with args: {args}"
+  LeanPrism.Environment.initEnvironment
   match args with
   | "--worker" :: _ =>
-    IO.eprintln "[LeanDag] Starting as worker"
+    IO.eprintln "[LeanPrism] Starting as worker"
     Lean.Server.FileWorker.workerMain {}
   | _ =>
-    IO.eprintln "[LeanDag] Starting as watchdog"
+    IO.eprintln "[LeanPrism] Starting as watchdog"
     Lean.Server.Watchdog.watchdogMain args

@@ -1,16 +1,16 @@
 import Lean
 import Lean.Meta.Basic
-import LeanDag.Protocol
-import LeanDag.SearchExpression
-import LeanDag.NameUtils
-import LeanDag.EffectFlow.Traverse
+import LeanPrism.Protocol
+import LeanPrism.SearchExpression
+import LeanPrism.NameUtils
+import LeanPrism.EffectFlow.Traverse
 
 open Lean Elab Server Meta
-open LeanDag (getBlockName getBlockKind)
-open LeanDag.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr)
-open LeanDag.EffectFlow
+open LeanPrism (getBlockName getBlockKind)
+open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr)
+open LeanPrism.EffectFlow
 
-namespace LeanDag.EffectFlow
+namespace LeanPrism.EffectFlow
 
 def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMap)
     : IO GraphNode := do
@@ -61,7 +61,7 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
     : IO (Option GenericDag) := do
   let rules ← registry.getRules
   let (terms, allPositions) := collectTermsAndPositions infoTree
-  let some term := findOutermostTerm terms text position (LeanDag.anyRuleApplies rules ·)
+  let some term := findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·)
     | return none
 
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
@@ -88,4 +88,4 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
     metadata := Json.mkObj []
   }
 
-end LeanDag.EffectFlow
+end LeanPrism.EffectFlow

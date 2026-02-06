@@ -1,11 +1,11 @@
 import Lean
-import LeanDag.DataFlow.Types
-import LeanDag.NameUtils
+import LeanPrism.DataFlow.Types
+import LeanPrism.NameUtils
 
 open Lean Meta
-open LeanDag.DataFlow (unwrapMdata)
+open LeanPrism.DataFlow (unwrapMdata)
 
-namespace LeanDag.DataFlow.TermPatterns
+namespace LeanPrism.DataFlow.TermPatterns
 
 def isIfThenElse (e : Expr) : Bool :=
   match (unwrapMdata e).getAppFn with
@@ -67,7 +67,7 @@ def extractBoolCondition (cond : Expr) : Expr :=
   | _ => cond
 
 def letRule : Rule where
-  name := `LeanDag.DataFlow.TermPatterns.let
+  name := `LeanPrism.DataFlow.TermPatterns.let
   priority := 100
   appliesTo := Expr.isLet
   run e _ := pure <| match e with
@@ -77,7 +77,7 @@ def letRule : Rule where
     | _ => none
 
 def lambdaRule : Rule where
-  name := `LeanDag.DataFlow.TermPatterns.lambda
+  name := `LeanPrism.DataFlow.TermPatterns.lambda
   priority := 100
   appliesTo e := e.isLambda && !isElaborationLambda e
   run e _ := pure <| match e with
@@ -87,7 +87,7 @@ def lambdaRule : Rule where
     | _ => none
 
 def ifThenElseRule : Rule where
-  name := `LeanDag.DataFlow.TermPatterns.ifThenElse
+  name := `LeanPrism.DataFlow.TermPatterns.ifThenElse
   priority := 90
   appliesTo := isIfThenElse
   run e _ := do
@@ -103,7 +103,7 @@ def ifThenElseRule : Rule where
                   children := some #[(thenBr, condNodes.size, #[]), (elseBr, condNodes.size + 1, #[])] }
 
 def conjunctionRule : Rule where
-  name := `LeanDag.DataFlow.TermPatterns.conjunction
+  name := `LeanPrism.DataFlow.TermPatterns.conjunction
   priority := 80
   appliesTo e := isConjunction e && !isIfThenElse e
   run e _ := do
@@ -116,7 +116,7 @@ private partial def getLambdaBodyAndBinders : Expr → Array EnclosingBinder →
   | e, binders => (e, binders)
 
 def matchRule : Rule where
-  name := `LeanDag.DataFlow.TermPatterns.match
+  name := `LeanPrism.DataFlow.TermPatterns.match
   priority := 90
   appliesTo := isMatchExpr
   run e _ := do
@@ -138,4 +138,4 @@ initialize do
   for rule in #[letRule, lambdaRule, ifThenElseRule, conjunctionRule, matchRule] do
     registerRule rule
 
-end LeanDag.DataFlow.TermPatterns
+end LeanPrism.DataFlow.TermPatterns

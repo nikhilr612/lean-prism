@@ -1,9 +1,9 @@
 import Lean
-import LeanDag.Protocol
+import LeanPrism.Protocol
 import Std.Data.HashMap
 import Std.Data.HashSet
 
-namespace LeanDag
+namespace LeanPrism
 open Lean
 
 structure ProofContextHypothesis where
@@ -32,9 +32,9 @@ structure TacticProofState where
   hypotheses : Array ProofContextHypothesis := #[]
   deriving Inhabited, ToJson, FromJson
 
-end LeanDag
+end LeanPrism
 
-namespace LeanDag.SemanticTableau
+namespace LeanPrism.SemanticTableau
 
 private inductive DiffDirection where
   | before  -- Computing diff for "before" state (will change/delete, mark removed)
@@ -95,4 +95,4 @@ def TacticProofState.diffAfter (before after : TacticProofState) : TacticProofSt
   { hypotheses := diffHypotheses after.hypotheses before.hypotheses .after
     goals := diffGoals after.goals before.goals .after }
 
-end LeanDag.SemanticTableau
+end LeanPrism.SemanticTableau

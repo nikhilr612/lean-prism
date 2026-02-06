@@ -1,15 +1,15 @@
 import Lean
 import Lean.Meta.Basic
 import Lean.Meta.CollectMVars
-import LeanDag.Protocol
-import LeanDag.SearchExpression
-import LeanDag.SemanticTableau.DiffComputation
-import LeanDag.NameUtils
+import LeanPrism.Protocol
+import LeanPrism.SearchExpression
+import LeanPrism.SemanticTableau.DiffComputation
+import LeanPrism.NameUtils
 
 open Lean Elab Server Lean.Elab
-open LeanDag.SearchExpression (BinderCache NavigationContext buildBinderCache ppExprStr)
+open LeanPrism.SearchExpression (BinderCache NavigationContext buildBinderCache ppExprStr)
 
-namespace LeanDag.SemanticTableau.InfoTreeParser
+namespace LeanPrism.SemanticTableau.InfoTreeParser
 
 def getTacticSubstring (tInfo : Elab.TacticInfo) : Option Substring.Raw :=
   tInfo.stx.getSubstring?.join
@@ -47,8 +47,8 @@ where
     stx.getNumArgs == 2 && stx[0].isToken "by" && stx[1].getNumArgs == 1 && stx[1][0].isMissing
 
 structure ParsedGoal where
-  obligation : LeanDag.ProofObligation
-  hypotheses : List LeanDag.ProofContextHypothesis
+  obligation : LeanPrism.ProofObligation
+  hypotheses : List LeanPrism.ProofContextHypothesis
   mvarId : MVarId
   deriving Inhabited
 
@@ -100,16 +100,16 @@ def ParserContext.toNavigationContext (pctx : ParserContext) : NavigationContext
   { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
 
 def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (nav : NavigationContext)
-    : IO LeanDag.ProofContextHypothesis := do
+    : IO LeanPrism.ProofContextHypothesis := do
   let typeStr ← ppExprStr ppCtx hypDecl.type
   let valueStr ← hypDecl.value?.mapM fun v => ppExprStr ppCtx v
-  let navigationLocations : Option LeanDag.PreresolvedNavigationTargets := match nav.binderCache.get? hypDecl.fvarId with
+  let navigationLocations : Option LeanPrism.PreresolvedNavigationTargets := match nav.binderCache.get? hypDecl.fvarId with
     | some pos => some { definition := some { uri := nav.fileUri, position := pos } }
     | none => none
   return {
     name := hypDecl.userName.toString.filterName
-    type := LeanDag.AnnotatedTextTree.plain typeStr
-    value := valueStr.map LeanDag.AnnotatedTextTree.plain
+    type := LeanPrism.AnnotatedTextTree.plain typeStr
+    value := valueStr.map LeanPrism.AnnotatedTextTree.plain
     id := hypDecl.fvarId.name.toString
     isProofTerm := hypDecl.type.isProp
     isTypeclassInstance := false
@@ -126,8 +126,8 @@ def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     let hyp ← formatHypothesis ppCtx hypDecl nav
     return hyp :: acc
   let typeStr ← ppExprStr ppCtx decl.type
-  let obligation : LeanDag.ProofObligation := {
-    type := LeanDag.AnnotatedTextTree.plain typeStr
+  let obligation : LeanPrism.ProofObligation := {
+    type := LeanPrism.AnnotatedTextTree.plain typeStr
     username := decl.userName.toString.filterNameOpt
     id := id.name.toString
     navigationLocations := none
@@ -215,4 +215,4 @@ def parseInfoTree (infoTree : InfoTree) (text : FileMap) (fileUri : String)
   }
   infoTree.visitM (postNode := fun ctx info _ results => visitNode pctx ctx info results)
 
-end LeanDag.SemanticTableau.InfoTreeParser
+end LeanPrism.SemanticTableau.InfoTreeParser

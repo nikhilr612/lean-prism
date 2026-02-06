@@ -1,9 +1,9 @@
 import Lean
-import LeanDag.Protocol
+import LeanPrism.Protocol
 
 namespace Tests.Assertions
 
-open LeanDag
+open LeanPrism
 
 /-! ## Basic Assertions -/
 
@@ -50,7 +50,7 @@ def requireFile (path : System.FilePath) : IO Unit := do
 
 def requireBinary (path : System.FilePath) : IO Unit := do
   unless ← path.pathExists do
-    throw <| IO.userError s!"Required binary not found: {path}. Run 'lake build lean-dag' first."
+    throw <| IO.userError s!"Required binary not found: {path}. Run 'lake build lean-prism' first."
 
 def containsSubstring (s sub : String) : Bool :=
   (s.splitOn sub).length > 1
@@ -68,7 +68,7 @@ end Tests.Assertions
 
 /-! ## GenericDag Assertion Methods -/
 
-namespace LeanDag.GenericDag
+namespace LeanPrism.GenericDag
 
 open Tests.Assertions (containsSubstring)
 
@@ -126,4 +126,4 @@ def assertMinNodeCount (dag : GenericDag) (name : String) (minCount : Nat) : IO 
     IO.println s!"  ✗ {name}: expected at least {minCount} nodes, got {dag.nodes.size}"
     throw <| IO.userError s!"Test failed: {name}"
 
-end LeanDag.GenericDag
+end LeanPrism.GenericDag

@@ -12,10 +12,10 @@ def basicLeanFile : System.FilePath := testProjectPath / "Simple.lean"
 unsafe def testLspServerStartup : IO Unit := do
   IO.println "\n  [LSP: Server Startup]"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let initResult ← initializeServer 0
     IO.println s!"  ✓ server initialized"
     IO.println s!"  ✓ capabilities: {(toJson initResult.capabilities).compress.take 100}..."
@@ -27,11 +27,11 @@ unsafe def testLspServerStartup : IO Unit := do
 unsafe def testLspOpenDocument : IO Unit := do
   IO.println "\n  [LSP: Open Document]"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile basicLeanFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile basicLeanFile
@@ -51,11 +51,11 @@ unsafe def testLspOpenDocument : IO Unit := do
 unsafe def testLspRpcConnect : IO Unit := do
   IO.println "\n  [LSP: RPC Connect]"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile basicLeanFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile basicLeanFile
@@ -74,11 +74,11 @@ unsafe def testLspRpcConnect : IO Unit := do
 unsafe def testHover : IO Unit := do
   IO.println "\n  [LSP: Hover]"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile basicLeanFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let root ← rootUri
     IO.println s!"  rootUri: {root}"
 
@@ -103,13 +103,13 @@ unsafe def testHover : IO Unit := do
     IO.println s!"  ✓ hover test complete"
 
 unsafe def testGetProofDagRpc : IO Unit := do
-  IO.println "\n  [LSP: LeanDag.getCompleteProofDag RPC]"
+  IO.println "\n  [LSP: LeanPrism.getCompleteProofDag RPC]"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile basicLeanFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile basicLeanFile
@@ -120,9 +120,9 @@ unsafe def testGetProofDagRpc : IO Unit := do
 
     let sessionId ← connectRpcSession 2 uri
 
-    -- Call LeanDag.getCompleteProofDag at line 1, col 11 (1-indexed, on "simple_rfl")
-    let result ← callRpc 3 sessionId uri 1 11 "LeanDag.getCompleteProofDag" (Json.mkObj [("mode", "tree")])
-    IO.println s!"  ✓ LeanDag.getCompleteProofDag called"
+    -- Call LeanPrism.getCompleteProofDag at line 1, col 11 (1-indexed, on "simple_rfl")
+    let result ← callRpc 3 sessionId uri 1 11 "LeanPrism.getCompleteProofDag" (Json.mkObj [("mode", "tree")])
+    IO.println s!"  ✓ LeanPrism.getCompleteProofDag called"
     IO.println s!"  Result (first 500 chars): {result.compress.take 500}"
 
     shutdown 4

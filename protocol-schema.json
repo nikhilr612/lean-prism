@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/wvhulle/lean-dag/protocol-schema.json",
-  "title": "LeanDag TUI Protocol",
-  "description": "JSON protocol for communication between lean-dag and lean-tui. All field names use snake_case convention. Discriminator fields: 'type' for message/command variants (following LSP conventions), 'kind' for tagged text variants (following Lean's internal TaggedText structure). Messages are newline-delimited JSON objects.",
+  "$id": "https://github.com/wvhulle/lean-prism/protocol-schema.json",
+  "title": "LeanPrism TUI Protocol",
+  "description": "JSON protocol for communication between lean-prism and lean-tui. All field names use snake_case convention. Discriminator fields: 'type' for message/command variants (following LSP conventions), 'kind' for tagged text variants (following Lean's internal TaggedText structure). Messages are newline-delimited JSON objects.",
   "$defs": {
     "LineCharacterPosition": {
       "type": "object",
@@ -53,7 +53,7 @@
         "Library",
         "Standalone"
       ],
-      "description": "Indicates how the lean-dag server is running. 'Library' mode uses 'lake serve' and requires the target project to have 'import LeanDag' in its source files. 'Standalone' mode uses the lean-dag binary directly and works without any imports, but may have reduced functionality."
+      "description": "Indicates how the lean-prism server is running. 'Library' mode uses 'lake serve' and requires the target project to have 'import LeanPrism' in its source files. 'Standalone' mode uses the lean-prism binary directly and works without any imports, but may have reduced functionality."
     },
     "SubexpressionDiffTag": {
       "type": "string",
@@ -410,7 +410,7 @@
     },
     "EditorCursorPosition": {
       "type": "object",
-      "description": "Information about the current cursor position in the editor. Sent from the editor to lean-dag to request proof information at that location.",
+      "description": "Information about the current cursor position in the editor. Sent from the editor to lean-prism to request proof information at that location.",
       "x-field-order": ["uri", "position", "method"],
       "properties": {
         "uri": {
@@ -438,7 +438,7 @@
       "oneOf": [
         {
           "type": "object",
-          "description": "Sent when the TUI client first connects to the lean-dag server. Provides information about the server's operating mode, the port this worker is using, and the file it is handling.",
+          "description": "Sent when the TUI client first connects to the lean-prism server. Provides information about the server's operating mode, the port this worker is using, and the file it is handling.",
           "x-field-order": ["type", "server_mode", "file_uri", "port", "port_range_min", "port_range_max"],
           "properties": {
             "type": {
@@ -581,7 +581,7 @@
           "additionalProperties": false
         }
       ],
-      "description": "Messages sent from the lean-dag server to the lean-tui client. Each message is a single JSON object terminated by a newline."
+      "description": "Messages sent from the lean-prism server to the lean-tui client. Each message is a single JSON object terminated by a newline."
     },
     "ClientToServerCommand": {
       "oneOf": [
@@ -655,7 +655,7 @@
           "additionalProperties": false
         }
       ],
-      "description": "Commands sent from the lean-tui client to the lean-dag server. Each command is a single JSON object terminated by a newline."
+      "description": "Commands sent from the lean-tui client to the lean-prism server. Each command is a single JSON object terminated by a newline."
     }
   },
   "type": "object",

@@ -19,12 +19,12 @@ Not supported: HTML and JS-based widgets.
 
 ## Installation
 
-You are supposed to import `LeanDag` in your user project's `lakefile.toml` like this:
+You are supposed to import `LeanPrism` in your user project's `lakefile.toml` like this:
 
 ```toml
 [[require]]
-name = "LeanDag"
-git = "https://codeberg.org/wvhulle/lean-dag.git"
+name = "LeanPrism"
+git = "https://codeberg.org/wvhulle/lean-prism.git"
 rev = "main"
 ```
 
@@ -39,7 +39,7 @@ lake update
 If you would encounter issues down-stream:
 
 ```bash
-rm -rf .lake/packages/LeanDag
+rm -rf .lake/packages/LeanPrism
 lake update
 lake build
 ```

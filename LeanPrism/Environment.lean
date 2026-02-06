@@ -1,15 +1,15 @@
 import Lean.Util.Path
-import LeanDag.Logging
+import LeanPrism.Logging
 
 /-!
 # Environment Discovery
 
-Self-contained environment discovery for lean-dag standalone mode.
+Self-contained environment discovery for lean-prism standalone mode.
 Instead of relying on the caller to set up LEAN_PATH and LEAN_SYSROOT via
-`lake env`, lean-dag discovers these at startup by running `lake env printenv`.
+`lake env`, lean-prism discovers these at startup by running `lake env printenv`.
 -/
 
-namespace LeanDag.Environment
+namespace LeanPrism.Environment
 
 def lakeEnvVar (varName : String) : IO (Option String) := do
   let output ← IO.Process.output {
@@ -28,21 +28,21 @@ def discoverSysroot : IO System.FilePath := do
   | none => Lean.findSysroot
 
 def initEnvironment : IO Unit := do
-  log! "[LeanDag.Environment] Initializing environment..."
+  log! "[LeanPrism.Environment] Initializing environment..."
 
   let existingSysroot ← IO.getEnv "LEAN_SYSROOT"
   let existingLeanPath ← IO.getEnv "LEAN_PATH"
 
   let (sysroot, leanPath) ← match existingSysroot with
     | some _ =>
-      log! "[LeanDag.Environment] Using existing environment"
+      log! "[LeanPrism.Environment] Using existing environment"
       pure (existingSysroot, existingLeanPath)
     | none =>
-      log! "[LeanDag.Environment] Discovering environment via `lake env printenv`..."
+      log! "[LeanPrism.Environment] Discovering environment via `lake env printenv`..."
       let discoveredSysroot ← discoverSysroot
       let discoveredPath ← lakeEnvVar "LEAN_PATH"
-      log! s!"[LeanDag.Environment] Discovered LEAN_SYSROOT: {discoveredSysroot}"
-      log! s!"[LeanDag.Environment] Discovered LEAN_PATH: {discoveredPath}"
+      log! s!"[LeanPrism.Environment] Discovered LEAN_SYSROOT: {discoveredSysroot}"
+      log! s!"[LeanPrism.Environment] Discovered LEAN_PATH: {discoveredPath}"
       pure (some discoveredSysroot.toString, discoveredPath)
 
   let sp := leanPath.map System.SearchPath.parse |>.getD []
@@ -52,6 +52,6 @@ def initEnvironment : IO Unit := do
   let fullPath := sp ++ [libDir]
 
   Lean.searchPathRef.set fullPath
-  log! s!"[LeanDag.Environment] Search path set: {fullPath}"
+  log! s!"[LeanPrism.Environment] Search path set: {fullPath}"
 
-end LeanDag.Environment
+end LeanPrism.Environment

@@ -1,12 +1,12 @@
 import Lean
 import Std.Data.HashMap
-import LeanDag.EffectFlow.Types
-import LeanDag.EffectFlow.MonadPatterns
+import LeanPrism.EffectFlow.Types
+import LeanPrism.EffectFlow.MonadPatterns
 
 open Lean Meta
-open LeanDag.EffectFlow
+open LeanPrism.EffectFlow
 
-namespace LeanDag.EffectFlow
+namespace LeanPrism.EffectFlow
 
 structure EffectNode where
   id : Nat
@@ -204,4 +204,4 @@ def analyze (e : Expr) (lctx : LocalContext)
   let (_, state) ← analyzeExpr e lctx |>.run { allPositions }
   assignPositions state.nodes allPositions
 
-end LeanDag.EffectFlow
+end LeanPrism.EffectFlow

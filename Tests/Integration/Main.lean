@@ -5,10 +5,10 @@ import Tests.Integration.Tactics
 import Tests.Integration.Unicode
 
 unsafe def main : IO Unit := do
-  IO.println "LeanDag Integration Tests"
+  IO.println "LeanPrism Integration Tests"
   IO.println "========================="
 
-  -- RPC integration tests (require lean-dag binary)
+  -- RPC integration tests (require lean-prism binary)
   Tests.Integration.Basic.runTests
   Tests.Integration.ProofDag.runTests
   Tests.Integration.Boundary.runTests

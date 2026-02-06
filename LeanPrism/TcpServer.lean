@@ -1,13 +1,13 @@
 import Lean
 import Std.Internal.Async
-import LeanDag.Protocol
-import LeanDag.Logging
+import LeanPrism.Protocol
+import LeanPrism.Logging
 
 open Lean
 open Std.Net
 open Std.Internal.IO.Async
 
-namespace LeanDag
+namespace LeanPrism
 
 /-! ## Navigate Handler -/
 
@@ -35,10 +35,10 @@ def parsePort (s : String) (default_ : UInt16) : UInt16 :=
 
 /-- Get TCP port range from environment or use defaults. -/
 def getPortRange : IO (UInt16 × UInt16) := do
-  let minPort ← match ← IO.getEnv "LEAN_DAG_PORT_MIN" with
+  let minPort ← match ← IO.getEnv "LEAN_PRISM_PORT_MIN" with
     | some s => pure (parsePort s defaultPortRangeMin)
     | none => pure defaultPortRangeMin
-  let maxPort ← match ← IO.getEnv "LEAN_DAG_PORT_MAX" with
+  let maxPort ← match ← IO.getEnv "LEAN_PRISM_PORT_MAX" with
     | some s => pure (parsePort s defaultPortRangeMax)
     | none => pure defaultPortRangeMax
   return (minPort, maxPort)
@@ -283,15 +283,15 @@ def ensureTuiServer (fileUri : Option String := none) : IO (Option TcpServer) :=
         srv.start
         tuiServerRef.set (some srv)
         log! s!"TCP server started on port {srv.port} for {fileDesc}"
-        log! s!"[LeanDag] TCP server started on port {srv.port} for {fileDesc}"
+        log! s!"[LeanPrism] TCP server started on port {srv.port} for {fileDesc}"
         return some srv
       | none =>
         log! s!"No available port in range {minPort}-{maxPort}"
-        log! s!"[LeanDag] No available port in range {minPort}-{maxPort}"
+        log! s!"[LeanPrism] No available port in range {minPort}-{maxPort}"
         return none
     catch e =>
       log! s!"Failed to start TCP server: {e}"
-      log! s!"[LeanDag] Failed to start TCP server: {e}"
+      log! s!"[LeanPrism] Failed to start TCP server: {e}"
       return none
 
-end LeanDag
+end LeanPrism

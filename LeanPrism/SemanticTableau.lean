@@ -1,6 +1,6 @@
-import LeanDag.SemanticTableau.InfoTreeParser
-import LeanDag.SemanticTableau.DiffComputation
-import LeanDag.SemanticTableau.Builder
+import LeanPrism.SemanticTableau.InfoTreeParser
+import LeanPrism.SemanticTableau.DiffComputation
+import LeanPrism.SemanticTableau.Builder
 
 /-!
 # Semantic Tableau Module
@@ -13,9 +13,9 @@ This module provides proof visualization using semantic tableau style:
 ## Usage
 
 ```lean
-import LeanDag.SemanticTableau
+import LeanPrism.SemanticTableau
 
-open LeanDag.SemanticTableau
+open LeanPrism.SemanticTableau
 
 -- Parse proof steps from InfoTree
 let steps ← parseProofSteps snap text

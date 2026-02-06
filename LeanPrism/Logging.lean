@@ -1,15 +1,15 @@
 import Lean
 
-register_option leanDag.verbose : Bool := {
+register_option leanPrism.verbose : Bool := {
   defValue := false
-  descr := "Enable verbose logging for LeanDag (source locations included)."
+  descr := "Enable verbose logging for LeanPrism (source locations included)."
 }
 
-namespace LeanDag
+namespace LeanPrism
 
 initialize logPathRef : IO.Ref String ← do
   let home := (← IO.getEnv "HOME").getD "/tmp"
-  IO.mkRef s!"{home}/.cache/lean-dag.log"
+  IO.mkRef s!"{home}/.cache/lean-prism.log"
 
 initialize logToStderrRef : IO.Ref Bool ← IO.mkRef false
 
@@ -45,9 +45,9 @@ scoped elab "log! " msg:term : term => do
     then ctx.fileName.drop root.length
     else ctx.fileName
   let locStx := Syntax.mkStrLit s!"{relPath}:{line}:{col}"
-  if leanDag.verbose.get ctx.options then
+  if leanPrism.verbose.get ctx.options then
     elabTerm (← `(logImpl $locStx $msg)) none
   else
     elabTerm (← `(do if (← verboseRef.get) then logImpl $locStx $msg)) none
 
-end LeanDag
+end LeanPrism

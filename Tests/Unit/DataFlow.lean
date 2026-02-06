@@ -1,12 +1,12 @@
 import Lean
-import LeanDag
-import LeanDag.Generator
+import LeanPrism
+import LeanPrism.Generator
 import Tests.Assertions
 
 namespace Tests.Unit.DataFlow
 
 open Lean
-open LeanDag LeanDag.Generator
+open LeanPrism LeanPrism.Generator
 open Tests.Assertions
 
 /-! ## Test Harness for DataFlow Generator

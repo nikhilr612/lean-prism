@@ -1,5 +1,5 @@
 import Lean
-import LeanDag.Protocol
+import LeanPrism.Protocol
 
 /-!
 # Expression Search Utilities
@@ -10,7 +10,7 @@ Used by DataFlow, EffectFlow, and SemanticTableau display styles.
 
 open Lean Elab Server
 
-namespace LeanDag.SearchExpression
+namespace LeanPrism.SearchExpression
 
 /-! ## Pretty-Printing -/
 
@@ -213,4 +213,4 @@ def extractFunctionParams (ppCtx : PPContext) (lctx : LocalContext)
     let binding ← formatLocalBinding ppCtx decl nav
     if binding.bindingKind == .funParam then return acc.push binding else return acc
 
-end LeanDag.SearchExpression
+end LeanPrism.SearchExpression

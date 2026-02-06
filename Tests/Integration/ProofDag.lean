@@ -1,12 +1,12 @@
 import Lean
 import Lean.Data.Lsp.Ipc
-import LeanDag
+import LeanPrism
 import Tests.Integration.LspClient
 import Tests.Assertions
 
 namespace Tests.Integration.ProofDag
 
-open Lean Lsp Ipc JsonRpc LeanDag Tests.Integration.LspClient Tests.Assertions
+open Lean Lsp Ipc JsonRpc LeanPrism Tests.Integration.LspClient Tests.Assertions
 
 def logicFile : System.FilePath := testProjectPath / "Logic.lean"
 def inductionFile : System.FilePath := testProjectPath / "Induction.lean"
@@ -18,7 +18,7 @@ def parseProofDag (json : Json) : Except String CompleteProofDag :=
 
 /-- Get proof DAG at position. Line/col are 1-indexed (editor style). -/
 def getProofDagAt (uri : String) (sessionId : UInt64) (line col : Nat) (requestId : Nat) : IpcM CompleteProofDag := do
-  let result ← callRpc requestId sessionId uri line col "LeanDag.getCompleteProofDag" (Json.mkObj [("mode", "tree")])
+  let result ← callRpc requestId sessionId uri line col "LeanPrism.getCompleteProofDag" (Json.mkObj [("mode", "tree")])
   match parseProofDag result with
   | .ok dag => return dag
   | .error e => throw <| IO.userError s!"Failed to parse CompleteProofDag: {e}"
@@ -26,11 +26,11 @@ def getProofDagAt (uri : String) (sessionId : UInt64) (line col : Nat) (requestI
 unsafe def testLinearProofStructure : IO Unit := do
   printSubsection "Linear Proof - contrapositive"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile logicFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile logicFile
@@ -83,11 +83,11 @@ unsafe def testLinearProofStructure : IO Unit := do
 unsafe def testBranchingProofStructure : IO Unit := do
   printSubsection "Branching Proof - or_assoc_logic"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile logicFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile logicFile
@@ -121,11 +121,11 @@ unsafe def testBranchingProofStructure : IO Unit := do
 unsafe def testInductionProofStructure : IO Unit := do
   printSubsection "Induction Proof - nat_add_zero"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile inductionFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile inductionFile
@@ -155,11 +155,11 @@ unsafe def testInductionProofStructure : IO Unit := do
 unsafe def testNavigationLocationsField : IO Unit := do
   printSubsection "NavigationLocations Field Present"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile logicFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile logicFile
@@ -193,13 +193,13 @@ unsafe def testNavigationLocationsField : IO Unit := do
 unsafe def testUsernameFiltering : IO Unit := do
   printSubsection "Username Filtering"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
 
   let simpleFile := testProjectPath / "Simple.lean"
   requireFile simpleFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile simpleFile
@@ -226,11 +226,11 @@ unsafe def testUsernameFiltering : IO Unit := do
 unsafe def testNewHypothesesIndices : IO Unit := do
   printSubsection "New Hypotheses Indices"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile logicFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile logicFile
@@ -257,11 +257,11 @@ unsafe def testNewHypothesesIndices : IO Unit := do
 unsafe def testTacticInfoFields : IO Unit := do
   printSubsection "Tactic Info Fields"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile logicFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile logicFile

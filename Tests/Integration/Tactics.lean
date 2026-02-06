@@ -1,12 +1,12 @@
 import Lean
 import Lean.Data.Lsp.Ipc
-import LeanDag
+import LeanPrism
 import Tests.Integration.LspClient
 import Tests.Assertions
 
 namespace Tests.Integration.Tactics
 
-open Lean Lsp Ipc JsonRpc LeanDag Tests.Integration.LspClient Tests.Assertions
+open Lean Lsp Ipc JsonRpc LeanPrism Tests.Integration.LspClient Tests.Assertions
 
 def edgeCaseFile : System.FilePath := testProjectPath / "EdgeCases.lean"
 def simpleFile : System.FilePath := testProjectPath / "Simple.lean"
@@ -16,11 +16,11 @@ def simpleFile : System.FilePath := testProjectPath / "Simple.lean"
 unsafe def testNestedConv : IO Unit := do
   printSubsection "Nested Tactic (conv block)"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile edgeCaseFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile edgeCaseFile
@@ -52,11 +52,11 @@ unsafe def testNestedConv : IO Unit := do
 unsafe def testCalcBlock : IO Unit := do
   printSubsection "Calc Block Proof"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile edgeCaseFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile edgeCaseFile
@@ -87,11 +87,11 @@ unsafe def testCalcBlock : IO Unit := do
 unsafe def testMultipleRewrites : IO Unit := do
   printSubsection "Multiple Rewrites in One Tactic"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile edgeCaseFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile edgeCaseFile
@@ -124,11 +124,11 @@ unsafe def testMultipleRewrites : IO Unit := do
 unsafe def testSessionReuse : IO Unit := do
   printSubsection "RPC Session Reuse"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile simpleFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile simpleFile
@@ -158,11 +158,11 @@ unsafe def testSessionReuse : IO Unit := do
 unsafe def testDeepNesting : IO Unit := do
   printSubsection "Deep Nesting (Cases within Cases)"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile edgeCaseFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile edgeCaseFile
@@ -194,11 +194,11 @@ unsafe def testDeepNesting : IO Unit := do
 unsafe def testConstructorProof : IO Unit := do
   printSubsection "Constructor (And.intro)"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile edgeCaseFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile edgeCaseFile

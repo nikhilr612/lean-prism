@@ -1,17 +1,17 @@
 import Lean
 import Lean.Meta.Basic
-import LeanDag.Protocol
-import LeanDag.Graph
-import LeanDag.SearchExpression
-import LeanDag.Logging
-import LeanDag.DataFlow.Types
+import LeanPrism.Protocol
+import LeanPrism.Graph
+import LeanPrism.SearchExpression
+import LeanPrism.Logging
+import LeanPrism.DataFlow.Types
 
 open Lean Elab Server Meta
-open LeanDag (getBlockName getBlockKind)
-open LeanDag.SearchExpression (CollectedTerm DagContext collectTermsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
-open LeanDag.DataFlow
+open LeanPrism (getBlockName getBlockKind)
+open LeanPrism.SearchExpression (CollectedTerm DagContext collectTermsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
+open LeanPrism.DataFlow
 
-namespace LeanDag.DataFlow
+namespace LeanPrism.DataFlow
 
 private def maxTraverseDepth : Nat := 20
 
@@ -115,7 +115,7 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
 
   let (terms, binderCache) := collectTermsAndBinders infoTree ctx.fileMap
   let rules ← registry.getRules
-  let some term := findOutermostTerm terms ctx.fileMap position (LeanDag.anyRuleApplies rules ·)
+  let some term := findOutermostTerm terms ctx.fileMap position (LeanPrism.anyRuleApplies rules ·)
     | return none
 
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
@@ -142,4 +142,4 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     orphans := #[]
   }
 
-end LeanDag.DataFlow
+end LeanPrism.DataFlow

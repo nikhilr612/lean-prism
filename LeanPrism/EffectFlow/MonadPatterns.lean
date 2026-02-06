@@ -1,11 +1,11 @@
 import Lean
-import LeanDag.EffectFlow.Types
-import LeanDag.NameUtils
+import LeanPrism.EffectFlow.Types
+import LeanPrism.NameUtils
 
 open Lean Meta
-open LeanDag.EffectFlow
+open LeanPrism.EffectFlow
 
-namespace LeanDag.EffectFlow
+namespace LeanPrism.EffectFlow
 
 def isMonadBind (e : Expr) : Bool := matchConstHead e [``Bind.bind] [".bind"]
 def isStateGet (e : Expr) : Bool := matchConstHead e [``StateT.get, ``MonadState.get, ``getThe] [".get"]
@@ -17,7 +17,7 @@ def isPure (e : Expr) : Bool := matchConstHead e [``Pure.pure, ``Except.ok] [".p
 def isIfThenElse (e : Expr) : Bool := matchConstHead e [``ite, ``dite, ``cond] [".ite", ".dite"]
 
 def stateGetRule : EffectRule where
-  name := `LeanDag.EffectFlow.MonadPatterns.stateGet
+  name := `LeanPrism.EffectFlow.MonadPatterns.stateGet
   priority := 100
   appliesTo := isStateGet
   run _ _ := return some { kind := "stateRead", stateEffect := .read, forward := "s", backward := "" }
@@ -30,7 +30,7 @@ def ppLastArg (e : Expr) (lctx : LocalContext) : MetaM String := do
   else return ""
 
 def statePutRule : EffectRule where
-  name := `LeanDag.EffectFlow.MonadPatterns.statePut
+  name := `LeanPrism.EffectFlow.MonadPatterns.statePut
   priority := 100
   appliesTo := isStatePut
   run e lctx := do
@@ -38,7 +38,7 @@ def statePutRule : EffectRule where
     return some { kind := "stateWrite", stateEffect := .write, forward := "()", backward := valueStr }
 
 def stateModifyRule : EffectRule where
-  name := `LeanDag.EffectFlow.MonadPatterns.stateModify
+  name := `LeanPrism.EffectFlow.MonadPatterns.stateModify
   priority := 100
   appliesTo := isStateModify
   run e lctx := do
@@ -50,7 +50,7 @@ def getLastTwoArgs (e : Expr) : Option (Expr × Expr) :=
   if args.size >= 2 then some (args[args.size - 2]!, args[args.size - 1]!) else none
 
 def monadBindRule : EffectRule where
-  name := `LeanDag.EffectFlow.MonadPatterns.bind
+  name := `LeanPrism.EffectFlow.MonadPatterns.bind
   priority := 90
   appliesTo := isMonadBind
   run e _ := do
@@ -59,7 +59,7 @@ def monadBindRule : EffectRule where
                   children := #[(ma, "data_flow", some "expand"), (f, "continuation", some "then")] }
 
 def throwRule : EffectRule where
-  name := `LeanDag.EffectFlow.MonadPatterns.throw
+  name := `LeanPrism.EffectFlow.MonadPatterns.throw
   priority := 100
   appliesTo := isThrow
   run e lctx := do
@@ -67,7 +67,7 @@ def throwRule : EffectRule where
     return some { kind := "effectThrow", stateEffect := .error, forward := errStr, backward := "" }
 
 def catchRule : EffectRule where
-  name := `LeanDag.EffectFlow.MonadPatterns.catch
+  name := `LeanPrism.EffectFlow.MonadPatterns.catch
   priority := 100
   appliesTo := isCatch
   run e _ := do
@@ -76,7 +76,7 @@ def catchRule : EffectRule where
                   children := #[(ma, "control_flow", some "try"), (handler, "error_propagation", some "catch")] }
 
 def pureRule : EffectRule where
-  name := `LeanDag.EffectFlow.MonadPatterns.pure
+  name := `LeanPrism.EffectFlow.MonadPatterns.pure
   priority := 80
   appliesTo := isPure
   run e lctx := do
@@ -84,7 +84,7 @@ def pureRule : EffectRule where
     return some { kind := "effectReturn", stateEffect := .none, forward := valueStr, backward := "" }
 
 def ifThenElseRule : EffectRule where
-  name := `LeanDag.EffectFlow.MonadPatterns.ifThenElse
+  name := `LeanPrism.EffectFlow.MonadPatterns.ifThenElse
   priority := 95
   appliesTo := isIfThenElse
   run e _ := do
@@ -98,4 +98,4 @@ initialize do
   for rule in #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, ifThenElseRule, throwRule, catchRule, pureRule] do
     registerRule rule
 
-end LeanDag.EffectFlow
+end LeanPrism.EffectFlow

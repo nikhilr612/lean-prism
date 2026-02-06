@@ -37,7 +37,7 @@ def String.filterNameOpt (s : String) : Option String :=
 
 /-! ## Definition Name Extraction -/
 
-namespace LeanDag
+namespace LeanPrism
 
 /-- Extract the block name from the InfoTree by finding the enclosing command.
     Uses the same pattern as Lean's DocumentSymbol handler. -/
@@ -68,4 +68,4 @@ def getBlockKind (tree : InfoTree) : Option String :=
     | _ => acc
   kinds.head?
 
-end LeanDag
+end LeanPrism

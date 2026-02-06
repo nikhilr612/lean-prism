@@ -9,7 +9,7 @@ Elaboration utilities for the `print-json` CLI and tests.
 
 open Lean Elab
 
-namespace LeanDag.Elaboration
+namespace LeanPrism.Elaboration
 
 /-- Result of elaborating source code. -/
 structure ElaborationResult where
@@ -70,4 +70,4 @@ def elaborateCode (code : String) (fileName : String := "<input>") : IO Elaborat
     fileMap := inputCtx.fileMap
   }
 
-end LeanDag.Elaboration
+end LeanPrism.Elaboration

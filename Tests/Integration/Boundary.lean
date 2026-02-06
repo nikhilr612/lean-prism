@@ -1,12 +1,12 @@
 import Lean
 import Lean.Data.Lsp.Ipc
-import LeanDag
+import LeanPrism
 import Tests.Integration.LspClient
 import Tests.Assertions
 
 namespace Tests.Integration.Boundary
 
-open Lean Lsp Ipc JsonRpc LeanDag Tests.Integration.LspClient Tests.Assertions
+open Lean Lsp Ipc JsonRpc LeanPrism Tests.Integration.LspClient Tests.Assertions
 
 def edgeCaseFile : System.FilePath := testProjectPath / "EdgeCases.lean"
 def simpleFile : System.FilePath := testProjectPath / "Simple.lean"
@@ -16,11 +16,11 @@ def simpleFile : System.FilePath := testProjectPath / "Simple.lean"
 unsafe def testTermModeProof : IO Unit := do
   printSubsection "Term-Mode Proof (No Tactics)"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile edgeCaseFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile edgeCaseFile
@@ -51,11 +51,11 @@ unsafe def testTermModeProof : IO Unit := do
 unsafe def testSorryProof : IO Unit := do
   printSubsection "Incomplete Proof (sorry)"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile edgeCaseFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile edgeCaseFile
@@ -88,11 +88,11 @@ unsafe def testSorryProof : IO Unit := do
 unsafe def testInvalidPosition : IO Unit := do
   printSubsection "Invalid Cursor Position"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile simpleFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile simpleFile
@@ -123,11 +123,11 @@ unsafe def testInvalidPosition : IO Unit := do
 unsafe def testWhitespacePosition : IO Unit := do
   printSubsection "Cursor at Comment"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile edgeCaseFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile edgeCaseFile

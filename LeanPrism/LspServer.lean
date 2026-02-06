@@ -2,17 +2,17 @@ import Lean
 import Lean.Server.FileWorker
 import Lean.Server.Watchdog
 import Lean.Server.Requests
-import LeanDag.Protocol
-import LeanDag.TcpServer
-import LeanDag.Generator
-import LeanDag.Logging
+import LeanPrism.Protocol
+import LeanPrism.TcpServer
+import LeanPrism.Generator
+import LeanPrism.Logging
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
-open LeanDag (ensureTuiServer)
-open LeanDag.Generator (DagContext)
+open LeanPrism (ensureTuiServer)
+open LeanPrism.Generator (DagContext)
 
-namespace LeanDag
+namespace LeanPrism
 
 /-! ## Cursor State -/
 
@@ -83,7 +83,7 @@ def getProofDag (params : GetProofDagParams) : RequestM (RequestTask GetProofDag
 
 builtin_initialize
   Lean.Server.registerBuiltinRpcProcedure
-    `LeanDag.getProofDag GetProofDagParams GetProofDagResult getProofDag
+    `LeanPrism.getProofDag GetProofDagParams GetProofDagResult getProofDag
 
 /-! ## DAG Broadcasting
 
@@ -173,4 +173,4 @@ builtin_initialize
       let _ ← rebroadcastProofDag
       return prevTask
 
-end LeanDag
+end LeanPrism

@@ -4,7 +4,7 @@ import JsonSchemaToLean
 
 open Lean
 
-namespace LeanDag
+namespace LeanPrism
 
 
 gen_types_from_schema "../protocol-schema.json"
@@ -92,4 +92,4 @@ def GenericDag.get (dag : GenericDag) (id : Nat) : Option GraphNode :=
 
 
 
-end LeanDag
+end LeanPrism

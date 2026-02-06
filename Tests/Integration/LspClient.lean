@@ -1,10 +1,10 @@
 import Lean
 import Lean.Data.Lsp.Ipc
-import LeanDag
+import LeanPrism
 
 namespace Tests.Integration.LspClient
 
-open Lean Lsp Ipc JsonRpc IO LeanDag
+open Lean Lsp Ipc JsonRpc IO LeanPrism
 
 /-!
 ## Position Convention
@@ -93,13 +93,13 @@ def hoverRequest (requestId : Nat) (uri : String) (line col : Nat) : IpcM (Optio
   let resp ← readResponseAs requestId (Option Hover)
   return resp.result
 
-def LeanDagPath : IO System.FilePath := do
+def LeanPrismPath : IO System.FilePath := do
   let cwd ← IO.currentDir
-  return cwd / ".lake" / "build" / "bin" / "lean-dag"
+  return cwd / ".lake" / "build" / "bin" / "lean-prism"
 
-def runWithLeanDag (action : IpcM α) : IO α := do
+def runWithLeanPrism (action : IpcM α) : IO α := do
   let cwd ← IO.currentDir
-  let serverPath ← LeanDagPath
+  let serverPath ← LeanPrismPath
   let projectDir := cwd / testProjectPath
   Ipc.runWith "sh" #["-c",
     s!"cd {projectDir} && unset LEAN_PATH LEAN_SYSROOT && exec lake env sh -c 'LEAN_WORKER_PATH={serverPath} exec {serverPath}'"] action
@@ -111,7 +111,7 @@ def parseCompleteProofDag (json : Json) : Except String CompleteProofDag :=
 
 /-- Get proof DAG at position. Line/col are 1-indexed (editor style). -/
 def getCompleteProofDagAt (uri : String) (sessionId : UInt64) (line col : Nat) (requestId : Nat) : IpcM (Option CompleteProofDag) := do
-  let result ← callRpc requestId sessionId uri line col "LeanDag.getCompleteProofDag" (Json.mkObj [("mode", "tree")])
+  let result ← callRpc requestId sessionId uri line col "LeanPrism.getCompleteProofDag" (Json.mkObj [("mode", "tree")])
   match parseCompleteProofDag result with
   | .ok dag => return some dag
   | .error _ => return none

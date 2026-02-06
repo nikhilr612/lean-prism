@@ -1,13 +1,13 @@
 import Lean
-import LeanDag.Protocol
-import LeanDag.Elaboration
-import LeanDag.DataFlow.Compute
-import LeanDag.DataFlow.Types
-import LeanDag.DataFlow.TermPatterns
-import LeanDag.EffectFlow.Compute
-import LeanDag.SemanticTableau.InfoTreeParser
-import LeanDag.SemanticTableau.Builder
-import LeanDag.NameUtils
+import LeanPrism.Protocol
+import LeanPrism.Elaboration
+import LeanPrism.DataFlow.Compute
+import LeanPrism.DataFlow.Types
+import LeanPrism.DataFlow.TermPatterns
+import LeanPrism.EffectFlow.Compute
+import LeanPrism.SemanticTableau.InfoTreeParser
+import LeanPrism.SemanticTableau.Builder
+import LeanPrism.NameUtils
 
 /-!
 # DAG Generator
@@ -17,13 +17,13 @@ Shared classification and dispatch for computing a `GenericDag` from an
 -/
 
 open Lean Elab Server
-open LeanDag.SemanticTableau.InfoTreeParser (parseInfoTree)
-open LeanDag.SemanticTableau (GenericDag.buildProof)
-open LeanDag.Elaboration (ElaborationResult elaborateCode)
+open LeanPrism.SemanticTableau.InfoTreeParser (parseInfoTree)
+open LeanPrism.SemanticTableau (GenericDag.buildProof)
+open LeanPrism.Elaboration (ElaborationResult elaborateCode)
 
-namespace LeanDag.Generator
+namespace LeanPrism.Generator
 
-abbrev DagContext := LeanDag.SearchExpression.DagContext
+abbrev DagContext := LeanPrism.SearchExpression.DagContext
 
 /-! ## Classification -/
 
@@ -35,8 +35,8 @@ inductive DagKind
 
 /-- Pure, deterministic classification of an InfoTree. -/
 def classifyTree (tree : InfoTree) : DagKind :=
-  if !LeanDag.DataFlow.isTermModeTree tree then .proof
-  else if LeanDag.EffectFlow.isEffectfulTree tree then .effectFlow
+  if !LeanPrism.DataFlow.isTermModeTree tree then .proof
+  else if LeanPrism.EffectFlow.isEffectfulTree tree then .effectFlow
   else .dataFlow
 
 /-- Classify `tree` and run the matching builder. -/
@@ -47,13 +47,13 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
     let some r ← parseInfoTree tree ctx.fileMap ctx.fileUri
       | return none
     if r.steps.isEmpty then return none
-    let name := LeanDag.getBlockName tree
-    let kind := LeanDag.getBlockKind tree
+    let name := LeanPrism.getBlockName tree
+    let kind := LeanPrism.getBlockKind tree
     return some (GenericDag.buildProof r.steps position name kind)
   | .effectFlow =>
-    LeanDag.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap
+    LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap
   | .dataFlow =>
-    LeanDag.DataFlow.computeFunctionalDagPure tree position ctx
+    LeanPrism.DataFlow.computeFunctionalDagPure tree position ctx
 
 /-- Try each tree in order, returning the first successful DAG. -/
 def computeDagFromTrees (trees : PersistentArray InfoTree)
@@ -72,4 +72,4 @@ def elaborateAndComputeDag (code : String) (line col : Nat)
   let ctx : DagContext := { fileMap := result.fileMap, fileUri := s!"file://{fileName}" }
   computeDagFromTrees result.infoTrees position ctx
 
-end LeanDag.Generator
+end LeanPrism.Generator

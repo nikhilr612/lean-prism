@@ -1,16 +1,16 @@
 import Lean
-import LeanDag.Protocol
-import LeanDag.Graph
-import LeanDag.NameUtils
-import LeanDag.SearchExpression
-import LeanDag.Rule
+import LeanPrism.Protocol
+import LeanPrism.Graph
+import LeanPrism.NameUtils
+import LeanPrism.SearchExpression
+import LeanPrism.Rule
 
 open Lean Elab Server Meta
-open LeanDag.SearchExpression (ppExprStr)
+open LeanPrism.SearchExpression (ppExprStr)
 
-namespace LeanDag.DataFlow
+namespace LeanPrism.DataFlow
 
-export LeanDag (unwrapMdata)
+export LeanPrism (unwrapMdata)
 
 inductive NodeKind where
   | binding (name : Name)
@@ -157,7 +157,7 @@ def isTermModeTree (infoTree : InfoTree) : Bool :=
       | _ => (ht, hp)
   hasTermInfo && !hasByProofTactic
 
-abbrev Rule := LeanDag.Rule DecomposeResult
+abbrev Rule := LeanPrism.Rule DecomposeResult
 
 def Rule.simple (name : Name) (priority : Nat := 100)
     (appliesTo : Expr → Bool)
@@ -177,10 +177,10 @@ def Rule.withChildren (name : Name) (priority : Nat := 100)
       | some (nodes, children) => return some { nodes, children := some children }
       | none => return none }
 
-initialize registry : LeanDag.RuleRegistry DecomposeResult ← do
+initialize registry : LeanPrism.RuleRegistry DecomposeResult ← do
   let ref ← IO.mkRef #[]
   pure { ref }
 
 def registerRule (rule : Rule) : IO Unit := registry.register rule
 
-end LeanDag.DataFlow
+end LeanPrism.DataFlow

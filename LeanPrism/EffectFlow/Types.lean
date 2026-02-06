@@ -1,13 +1,13 @@
 import Lean
-import LeanDag.Protocol
-import LeanDag.Graph
-import LeanDag.Rule
+import LeanPrism.Protocol
+import LeanPrism.Graph
+import LeanPrism.Rule
 
 open Lean
 
-namespace LeanDag.EffectFlow
+namespace LeanPrism.EffectFlow
 
-export LeanDag (unwrapMdata matchConstHead)
+export LeanPrism (unwrapMdata matchConstHead)
 
 inductive StateEffect where
   | none
@@ -34,9 +34,9 @@ structure AnalyzeResult where
   extraMetadata : List (String × String) := []
   deriving Inhabited
 
-abbrev EffectRule := LeanDag.Rule AnalyzeResult
+abbrev EffectRule := LeanPrism.Rule AnalyzeResult
 
-initialize registry : LeanDag.RuleRegistry AnalyzeResult ← do
+initialize registry : LeanPrism.RuleRegistry AnalyzeResult ← do
   let ref ← IO.mkRef #[]
   pure { ref }
 
@@ -56,4 +56,4 @@ def addToMetadata (metadata : Option Json) (key : String) (value : String) : Jso
     | .obj kvs => .obj (kvs.insert key (.str value))
     | _ => Json.mkObj [(key, value)]
 
-end LeanDag.EffectFlow
+end LeanPrism.EffectFlow

@@ -1,12 +1,12 @@
 import Lean
 import Lean.Data.Lsp.Ipc
-import LeanDag
+import LeanPrism
 import Tests.Integration.LspClient
 import Tests.Assertions
 
 namespace Tests.Integration.Unicode
 
-open Lean Lsp Ipc JsonRpc LeanDag Tests.Integration.LspClient Tests.Assertions
+open Lean Lsp Ipc JsonRpc LeanPrism Tests.Integration.LspClient Tests.Assertions
 
 def unicodeFile : System.FilePath := testProjectPath / "Unicode.lean"
 
@@ -15,11 +15,11 @@ def unicodeFile : System.FilePath := testProjectPath / "Unicode.lean"
 unsafe def testUnicodeIdentifiers : IO Unit := do
   printSubsection "Unicode Identifiers (Greek Letters)"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile unicodeFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile unicodeFile
@@ -54,11 +54,11 @@ unsafe def testUnicodeIdentifiers : IO Unit := do
 unsafe def testUnicodeColumnPosition : IO Unit := do
   printSubsection "Unicode Column Positions"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile unicodeFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile unicodeFile
@@ -89,11 +89,11 @@ unsafe def testUnicodeColumnPosition : IO Unit := do
 unsafe def testSubscriptCharacters : IO Unit := do
   printSubsection "Subscript Characters (x₁, x₂)"
 
-  let analyzerPath ← LeanDagPath
+  let analyzerPath ← LeanPrismPath
   requireBinary analyzerPath
   requireFile unicodeFile
 
-  runWithLeanDag do
+  runWithLeanPrism do
     let _ ← initializeServer 0
 
     let content ← IO.FS.readFile unicodeFile

@@ -2,7 +2,7 @@ import Tests.Unit.DataFlow
 import Tests.Unit.EffectFlow
 
 def main : IO Unit := do
-  IO.println "LeanDag Unit Tests"
+  IO.println "LeanPrism Unit Tests"
   IO.println "=================="
 
   Tests.Unit.DataFlow.runTests

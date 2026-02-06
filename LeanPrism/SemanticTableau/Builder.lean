@@ -1,15 +1,15 @@
 import Lean
-import LeanDag.Protocol
-import LeanDag.SemanticTableau.InfoTreeParser
-import LeanDag.SemanticTableau.DiffComputation
+import LeanPrism.Protocol
+import LeanPrism.SemanticTableau.InfoTreeParser
+import LeanPrism.SemanticTableau.DiffComputation
 
 open Lean Elab
 
-namespace LeanDag.SemanticTableau
+namespace LeanPrism.SemanticTableau
 
-open LeanDag.SemanticTableau.InfoTreeParser
-open LeanDag.SemanticTableau (TacticProofState.diffBefore TacticProofState.diffAfter)
-open LeanDag (getBlockName getBlockKind)
+open LeanPrism.SemanticTableau.InfoTreeParser
+open LeanPrism.SemanticTableau (TacticProofState.diffBefore TacticProofState.diffAfter)
+open LeanPrism (getBlockName getBlockKind)
 
 def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     (blockName : Option String := none)
@@ -111,4 +111,4 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     blockOutput := none
     metadata := Json.mkObj [] }
 
-end LeanDag.SemanticTableau
+end LeanPrism.SemanticTableau

@@ -1,12 +1,12 @@
-import LeanDag.Elaboration
-import LeanDag.Generator
-import LeanDag.Logging
+import LeanPrism.Elaboration
+import LeanPrism.Generator
+import LeanPrism.Logging
 
 
 
-open Lean LeanDag
-open LeanDag.Elaboration (ElaborationResult elaborateFile)
-open LeanDag.Generator (DagContext computeDagFromTrees)
+open Lean LeanPrism
+open LeanPrism.Elaboration (ElaborationResult elaborateFile)
+open LeanPrism.Generator (DagContext computeDagFromTrees)
 
 def parsePosition (s : String) : Option Lsp.Position := do
   let parts := s.splitOn ":"
@@ -46,8 +46,8 @@ def main (args : List String) : IO UInt32 := do
     return 1
   | some config =>
     if config.verbose then
-      LeanDag.verboseRef.set true
-      LeanDag.logToStderrRef.set true
+      LeanPrism.verboseRef.set true
+      LeanPrism.logToStderrRef.set true
     unless (← config.filePath.pathExists) do
       IO.eprintln s!"Error: File not found: {config.filePath}"
       return 1

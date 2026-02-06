@@ -2,7 +2,7 @@ import Lean
 
 open Lean Meta
 
-namespace LeanDag
+namespace LeanPrism
 
 /-- A generic rule for analyzing expressions. Rules are checked in priority order
     (highest first) and the first matching rule is applied. -/
@@ -57,4 +57,4 @@ def anyRuleApplies (rules : Array (Rule R)) (e : Expr) : Bool :=
   let e := unwrapMdata e
   rules.any fun r => r.appliesTo e
 
-end LeanDag
+end LeanPrism
