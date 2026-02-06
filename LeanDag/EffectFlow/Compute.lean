@@ -24,10 +24,10 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
   let extraMetadata := node.extraMetadata.map fun (k, v) => (k, Json.str v)
   let edges := node.children.map fun (childId, edgeKind, edgeLabel) =>
     let strength : Nat := match edgeKind with
-      | "data_flow" => 3
-      | "continuation" => 2
+      | "data_flow" => 1
+      | "continuation" => 3
       | "error_propagation" => 2
-      | "control_flow" => 1
+      | "control_flow" => 2
       | _ => 1
     { target := childId, label := edgeLabel, kind := some edgeKind,
       strength := some strength, attributes := Json.mkObj [] : GraphEdge }
