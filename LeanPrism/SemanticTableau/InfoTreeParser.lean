@@ -126,9 +126,12 @@ def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     let hyp ← formatHypothesis ppCtx hypDecl nav
     return hyp :: acc
   let typeStr ← ppExprStr ppCtx decl.type
+  let username? := match decl.userName with
+    | .anonymous => none
+    | name => some (toString name.eraseMacroScopes)
   let obligation : LeanPrism.ProofObligation := {
     type := LeanPrism.AnnotatedTextTree.plain typeStr
-    username := decl.userName.toString.filterNameOpt
+    username := username?
     id := id.name.toString
     navigationLocations := none
   }
