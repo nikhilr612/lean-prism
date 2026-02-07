@@ -13,25 +13,24 @@ open LeanPrism.SemanticTableau (TacticProofState.diffBefore TacticProofState.dif
 open LeanPrism (getBlockName getBlockKind)
 open scoped LeanPrism
 
-def rangeHasErrorDiagnostics (messages : MessageLog) (range : SourceRange) : Bool :=
-  messages.toList.any fun msg =>
-    let msgLine := msg.pos.line - 1
-    msgLine >= range.start.line && msgLine <= range.stop.line &&
-    msg.severity == .error
+/-- Array of (range, diagnostic info) pairs from diagnosticsRef or MessageLog. -/
+abbrev DiagnosticsArray := Array (Lsp.Range × LeanPrism.DiagnosticInfo)
 
-/-- Extract diagnostics from MessageLog that overlap with a given source range. -/
-def extractDiagnosticsForRange (messages : MessageLog) (range : SourceRange)
-    : IO (Array LeanPrism.DiagnosticInfo) := do
-  let relevant := messages.toList.filter fun msg =>
-    let msgLine := msg.pos.line - 1
-    msgLine >= range.start.line && msgLine <= range.stop.line
-  relevant.toArray.mapM fun msg => do
-    let text ← msg.data.toString
-    let sev : LeanPrism.DiagnosticSeverity := match msg.severity with
-      | .error => .error
-      | .warning => .warning
-      | _ => .info
-    return { message := text, severity := sev }
+/-- Check if any error diagnostic overlaps with a source range. -/
+def rangeHasErrorDiagnostics (diagnostics : DiagnosticsArray) (range : SourceRange) : Bool :=
+  diagnostics.any fun (diagRange, info) =>
+    info.severity == .error &&
+    diagRange.start.line >= range.start.line && diagRange.start.line <= range.stop.line
+
+/-- Extract diagnostics that overlap with a given source range. -/
+def extractDiagnosticsForRange (diagnostics : DiagnosticsArray) (range : SourceRange)
+    : Array LeanPrism.DiagnosticInfo :=
+  diagnostics.filterMap fun (diagRange, info) =>
+    -- Check if diagnostic range overlaps with node's source range
+    if diagRange.start.line >= range.start.line && diagRange.start.line <= range.stop.line then
+      some info
+    else
+      none
 
 /-- A single node in the proof DAG: one tactic application producing one goal -/
 structure ExpandedStep where
@@ -69,14 +68,14 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
 def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     (blockName : Option String := none)
     (blockKind : Option String := none)
-    (messages : MessageLog := {}) : IO GenericDag := do
-  -- Debug: always log message count
-  LeanPrism.logImpl "Builder" s!"buildProof: {steps.length} steps, {messages.toList.length} messages"
+    (diagnostics : DiagnosticsArray := #[]) : IO GenericDag := do
+  -- Debug: always log diagnostic count
+  LeanPrism.logImpl "Builder" s!"buildProof: {steps.length} steps, {diagnostics.size} diagnostics"
   if steps.isEmpty then return { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] }
 
   let expandedSteps := expandSteps steps
   let filteredSteps := expandedSteps.filter fun step =>
-    !step.isNoOp || rangeHasErrorDiagnostics messages step.position
+    !step.isNoOp || rangeHasErrorDiagnostics diagnostics step.position
   let stepsArray := filteredSteps.toArray
 
   -- Map from goal ID to the node that produces it
@@ -165,7 +164,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     ]
 
     -- Extract diagnostics for this node's source range
-    let diagnostics ← extractDiagnosticsForRange messages step.position
+    let nodeDiagnostics := extractDiagnosticsForRange diagnostics step.position
 
     return {
       id := idx,
@@ -176,7 +175,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       parent := parentOf[idx]?.join,
       depth := depths[idx]?.getD 0,
       metadata := metadata,
-      diagnostics := diagnostics : GraphNode }
+      diagnostics := nodeDiagnostics : GraphNode }
 
   let rootCandidates := nodes.toList.filterMap fun n =>
     if n.parent.isNone then some n.id else none

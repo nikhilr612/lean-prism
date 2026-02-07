@@ -1,5 +1,6 @@
 import Lean.Elab.Frontend
 import Lean.Elab.Import
+import LeanPrism.Protocol
 
 /-!
 # Standalone Elaboration
@@ -21,6 +22,24 @@ structure ElaborationResult where
 /-- Check if elaboration succeeded (no errors). -/
 def ElaborationResult.succeeded (result : ElaborationResult) : Bool :=
   !result.messages.hasErrors
+
+/-- Convert MessageLog to DiagnosticsArray format for use with Builder.
+    This is used by standalone elaboration (print-json) where we have direct
+    access to the MessageLog rather than the LSP server's diagnosticsRef. -/
+def messageLogToDiagnosticsArray (messages : MessageLog) : IO (Array (Lsp.Range × LeanPrism.DiagnosticInfo)) := do
+  messages.toList.toArray.mapM fun msg => do
+    -- Convert 1-indexed Lean positions to 0-indexed LSP positions
+    let startPos : Lsp.Position := { line := msg.pos.line - 1, character := msg.pos.column - 1 }
+    let endPos := match msg.endPos with
+      | some ep => { line := ep.line - 1, character := ep.column - 1 : Lsp.Position }
+      | none => startPos
+    let range : Lsp.Range := { start := startPos, «end» := endPos }
+    let text ← msg.data.toString
+    let sev : LeanPrism.DiagnosticSeverity := match msg.severity with
+      | .error => .error
+      | .warning => .warning
+      | _ => .info
+    return (range, { message := text, severity := sev })
 
 open Lean.Elab in
 /-- Process commands one at a time, stopping once the parser position passes `target`. -/

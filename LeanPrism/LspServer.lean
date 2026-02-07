@@ -2,15 +2,18 @@ import Lean
 import Lean.Server.FileWorker
 import Lean.Server.Watchdog
 import Lean.Server.Requests
+import Lean.Widget.InteractiveDiagnostic
 import LeanPrism.Protocol
 import LeanPrism.TcpServer
 import LeanPrism.Generator
+import LeanPrism.SemanticTableau.Builder
 import LeanPrism.Logging
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
 open LeanPrism (ensureTuiServer)
 open LeanPrism.Generator (DagContext)
+open LeanPrism.SemanticTableau (DiagnosticsArray)
 
 namespace LeanPrism
 
@@ -68,38 +71,34 @@ structure GetProofDagResult where
 
 /-! ## RPC Handler -/
 
-/-- Collect all messages from all snapshots in the document using msgLog (like Paperproof).
-This is necessary because each snapshot only contains messages for its own command,
-but we need all messages for diagnostic extraction. -/
-def collectAllMessages (doc : EditableDocument) : IO MessageLog := do
-  -- Get finished prefix of snapshots without blocking
-  let (snaps, err, done) ← doc.cmdSnaps.getFinishedPrefix
-  LeanPrism.logImpl "LspServer" s!"collectAllMessages: {snaps.length} snapshots, done={done}, err={err.isSome}"
-  let mut messages : MessageLog := {}
-  for snap in snaps do
-    -- Use snap.msgLog directly (like Paperproof), not cmdState.messages
-    let snapMsgs := MessageLog.toList snap.msgLog
-    LeanPrism.logImpl "LspServer" s!"  snap.msgLog.toList: {snapMsgs.length} messages"
-    for msg in snapMsgs do
-      LeanPrism.logImpl "LspServer" s!"    msg at line {msg.pos.line}: {msg.severity}"
-      messages := messages.add msg
-  return messages
+/-- Convert InteractiveDiagnostic to our DiagnosticInfo format.
+    Uses `toDiagnostic` to strip interactive elements from the message. -/
+def convertDiagnostic (diag : Widget.InteractiveDiagnostic) : LeanPrism.DiagnosticInfo :=
+  let plainDiag := diag.toDiagnostic
+  let sev : LeanPrism.DiagnosticSeverity := match diag.severity? with
+    | some .error => .error
+    | some .warning => .warning
+    | _ => .info
+  { message := plainDiag.message, severity := sev }
+
+/-- Get all diagnostics from the document's accumulated diagnostics.
+    In Lean 4.28, the FileWorker accumulates all diagnostics in `diagnosticsRef`
+    regardless of which snapshot they originate from. -/
+def collectAllDiagnostics (doc : EditableDocument) : IO DiagnosticsArray := do
+  let interactiveDiags ← doc.diagnosticsRef.get
+  LeanPrism.logImpl "LspServer" s!"collectAllDiagnostics: {interactiveDiags.size} diagnostics from diagnosticsRef"
+  return interactiveDiags.map fun diag =>
+    let info := convertDiagnostic diag
+    (diag.range, info)
 
 /-- Compute DAG from a snapshot using the shared Generator dispatch. -/
 def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
   let ctx : DagContext := { fileMap := doc.meta.text, fileUri := doc.meta.uri }
-  -- Collect messages from all snapshots using msgLog
-  let allMessages ← collectAllMessages doc
-  -- Also include messages from the current snapshot's msgLog
-  let snapMessages := snap.msgLog
-  let combinedList := allMessages.toList ++ snapMessages.toList
-  LeanPrism.logImpl "LspServer" s!"computeDag: all={allMessages.toList.length}, snap={snapMessages.toList.length}, combined={combinedList.length}"
-  -- Combine into one MessageLog (deduplication happens naturally)
-  let mut messages : MessageLog := {}
-  for msg in combinedList do
-    messages := messages.add msg
-  Generator.computeDag snap.infoTree position ctx messages
+  -- Get diagnostics from the document's diagnosticsRef (the single source of truth in Lean 4.28)
+  let diagnostics ← collectAllDiagnostics doc
+  LeanPrism.logImpl "LspServer" s!"computeDag: {diagnostics.size} diagnostics from diagnosticsRef"
+  Generator.computeDag snap.infoTree position ctx diagnostics
 
 @[server_rpc_method]
 def getProofDag (params : GetProofDagParams) : RequestM (RequestTask GetProofDagResult) := do

@@ -5,7 +5,7 @@ import LeanPrism.Logging
 
 
 open Lean LeanPrism
-open LeanPrism.Elaboration (ElaborationResult elaborateFile)
+open LeanPrism.Elaboration (ElaborationResult elaborateFile messageLogToDiagnosticsArray)
 open LeanPrism.Generator (DagContext computeDagFromTrees)
 
 def parsePosition (s : String) : Option Lsp.Position := do
@@ -66,7 +66,9 @@ def main (args : List String) : IO UInt32 := do
 
     let fileUri ← filePathToUri config.filePath
     let ctx : DagContext := { fileMap := result.fileMap, fileUri }
-    match ← computeDagFromTrees result.infoTrees config.position ctx result.messages with
+    let diagnostics ← messageLogToDiagnosticsArray result.messages
+    log! s!"Converted {diagnostics.size} diagnostics from MessageLog"
+    match ← computeDagFromTrees result.infoTrees config.position ctx diagnostics with
     | some dag =>
       IO.println (toJson dag).pretty
       return 0

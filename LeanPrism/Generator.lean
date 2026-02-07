@@ -19,8 +19,8 @@ Shared classification and dispatch for computing a `GenericDag` from an
 
 open Lean Elab Server
 open LeanPrism.SemanticTableau.InfoTreeParser (parseInfoTree goalsAt? SourceRange)
-open LeanPrism.SemanticTableau (GenericDag.buildProof)
-open LeanPrism.Elaboration (ElaborationResult elaborateCode)
+open LeanPrism.SemanticTableau (GenericDag.buildProof DiagnosticsArray)
+open LeanPrism.Elaboration (ElaborationResult elaborateCode messageLogToDiagnosticsArray)
 
 namespace LeanPrism.Generator
 
@@ -104,9 +104,9 @@ def classifyTree (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position)
 /-- Classify `tree` and run the matching builder.
     For proof trees, always returns a proof DAG (possibly empty) to prevent
     fallback to dataflow when parsing fails due to elaboration errors.
-    If `messages` is provided, diagnostics will be attached to nodes. -/
+    If `diagnostics` is provided, they will be attached to nodes. -/
 def computeDag (tree : InfoTree) (position : Lsp.Position)
-    (ctx : DagContext) (messages : MessageLog := {}) : IO (Option GenericDag) := do
+    (ctx : DagContext) (diagnostics : SemanticTableau.DiagnosticsArray := #[]) : IO (Option GenericDag) := do
   let classification ← classifyTree tree ctx.fileMap position
   match classification.kind with
   | .proof => do
@@ -118,7 +118,7 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
     if r.steps.isEmpty then
       return some { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
                     blockName := name, blockKind := blockKind }
-    return some (← GenericDag.buildProof r.steps position name blockKind messages)
+    return some (← GenericDag.buildProof r.steps position name blockKind diagnostics)
   | .effectFlow =>
     LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap
   | .dataFlow =>
@@ -126,9 +126,9 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
 
 /-- Try each tree in order, returning the first successful DAG. -/
 def computeDagFromTrees (trees : PersistentArray InfoTree)
-    (position : Lsp.Position) (ctx : DagContext) (messages : MessageLog := {}) : IO (Option GenericDag) := do
+    (position : Lsp.Position) (ctx : DagContext) (diagnostics : SemanticTableau.DiagnosticsArray := #[]) : IO (Option GenericDag) := do
   for tree in trees.toList do
-    let dag ← computeDag tree position ctx messages
+    let dag ← computeDag tree position ctx diagnostics
     if dag.isSome then return dag
   return none
 
@@ -139,6 +139,7 @@ def elaborateAndComputeDag (code : String) (line col : Nat)
   if !result.succeeded then return none
   let position : Lsp.Position := ⟨line, col⟩
   let ctx : DagContext := { fileMap := result.fileMap, fileUri := s!"file://{fileName}" }
-  computeDagFromTrees result.infoTrees position ctx result.messages
+  let diagnostics ← messageLogToDiagnosticsArray result.messages
+  computeDagFromTrees result.infoTrees position ctx diagnostics
 
 end LeanPrism.Generator
