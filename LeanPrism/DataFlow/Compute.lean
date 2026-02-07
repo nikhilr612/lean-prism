@@ -5,11 +5,14 @@ import LeanPrism.Graph
 import LeanPrism.SearchExpression
 import LeanPrism.Logging
 import LeanPrism.DataFlow.Types
+import LeanPrism.SemanticTableau.Builder
 
 open Lean Elab Server Meta
 open LeanPrism (getBlockName getBlockKind)
 open LeanPrism.SearchExpression (CollectedTerm DagContext collectTermsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
 open LeanPrism.DataFlow
+open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
+open LeanPrism.SemanticTableau.InfoTreeParser (SourceRange)
 
 namespace LeanPrism.DataFlow
 
@@ -90,11 +93,14 @@ def buildChildrenMap (nodes : Array PrettyPrintedNode) : Std.HashMap Nat (Array 
     | none => map
 
 def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat (Array (Nat × Nat)))
-    (bindings : List ParsedBinding) (idx : Nat) (node : PrettyPrintedNode) : GraphNode :=
+    (bindings : List ParsedBinding) (diagnostics : DiagnosticsArray) (idx : Nat) (node : PrettyPrintedNode) : GraphNode :=
   let parentBindings := node.parentIdx.map (fun _ => bindings) |>.getD []
   let edges := (childrenMap.get? idx |>.getD #[]).map fun (cid, strength) =>
     { target := cid, label := nodes[cid]?.map (·.kind.branchLabel) |>.join,
       kind := none, strength := some strength, attributes := Json.mkObj [] : GraphEdge }
+  -- Extract diagnostics for this node's position (use single line as source range)
+  let nodeRange : SourceRange := { start := node.position, stop := node.position }
+  let nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
   { id := idx, content := .plain node.content, kind := s!"{node.kind}", position := node.position,
     edges, parent := node.parentIdx, depth := node.parentIdx.map (· + 1) |>.getD 0,
     metadata := Json.mkObj [
@@ -102,7 +108,8 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
       ("bindings_after", bindingsToJson (bindings.map (·.binding)).toArray),
       ("new_binding_indices", Json.arr (newBindingIndices parentBindings bindings |>.map toJson)),
       ("expected_type", node.expectedType), ("is_complete", node.isComplete),
-      ("branch_label", node.kind.branchLabel.getD "") ] }
+      ("branch_label", node.kind.branchLabel.getD "") ],
+    diagnostics := nodeDiagnostics }
 
 def extractInitialContext (bindings : List ParsedBinding) : Array LocalBinding :=
   (bindings.filterMap fun b =>
@@ -110,7 +117,7 @@ def extractInitialContext (bindings : List ParsedBinding) : Array LocalBinding :
     then some b.binding else none).toArray
 
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
-    (ctx : DagContext) : IO (Option GenericDag) := do
+    (ctx : DagContext) (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
   unless isTermModeTree infoTree do return none
 
   let (terms, binderCache) := collectTermsAndBinders infoTree ctx.fileMap
@@ -129,7 +136,7 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
 
   let ppNodes ← traversalResult.toArray.mapM (ppTraversedNode term lctx · exprPosMap baseLspPos ctx.fileMap)
   let childrenMap := buildChildrenMap ppNodes
-  let graphNodes := ppNodes.mapIdx (toGraphNode ppNodes childrenMap bindings)
+  let graphNodes := ppNodes.mapIdx (toGraphNode ppNodes childrenMap bindings diagnostics)
 
   return some {
     displayStyle := .dataflow, nodes := graphNodes, metadata := Json.mkObj [],

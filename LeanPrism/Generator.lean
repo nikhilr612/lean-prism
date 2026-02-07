@@ -120,9 +120,9 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
                     blockName := name, blockKind := blockKind }
     return some (← GenericDag.buildProof r.steps position name blockKind diagnostics)
   | .effectFlow =>
-    LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap
+    LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap diagnostics
   | .dataFlow =>
-    LeanPrism.DataFlow.computeFunctionalDagPure tree position ctx
+    LeanPrism.DataFlow.computeFunctionalDagPure tree position ctx diagnostics
 
 /-- Try each tree in order, returning the first successful DAG. -/
 def computeDagFromTrees (trees : PersistentArray InfoTree)

@@ -4,16 +4,19 @@ import LeanPrism.Protocol
 import LeanPrism.SearchExpression
 import LeanPrism.NameUtils
 import LeanPrism.EffectFlow.Traverse
+import LeanPrism.SemanticTableau.Builder
 
 open Lean Elab Server Meta
 open LeanPrism (getBlockName getBlockKind)
 open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr)
 open LeanPrism.EffectFlow
+open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
+open LeanPrism.SemanticTableau.InfoTreeParser (SourceRange)
 
 namespace LeanPrism.EffectFlow
 
 def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMap)
-    : IO GraphNode := do
+    (diagnostics : DiagnosticsArray := #[]) : IO GraphNode := do
   let nodePpCtx := { ppCtx with lctx := node.lctx }
   let exprStr ← ppExprStr nodePpCtx node.displayExpr
   let baseMetadata : List (String × Json) := [
@@ -33,9 +36,14 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
     { target := childId, label := edgeLabel, kind := some edgeKind,
       strength := some strength, attributes := Json.mkObj [] : GraphEdge }
   let position := node.position.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
+  let lspPos := position.getD ⟨0, 0⟩
+  -- Extract diagnostics for this node's position (use single line as source range)
+  let nodeRange : SourceRange := { start := lspPos, stop := lspPos }
+  let nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
   return { id := node.id, content := .plain exprStr, kind := node.kind,
-           position := position.getD ⟨0, 0⟩, edges, parent := node.parent, depth := node.depth,
-           metadata := Json.mkObj (baseMetadata ++ extraMetadata) }
+           position := lspPos, edges, parent := node.parent, depth := node.depth,
+           metadata := Json.mkObj (baseMetadata ++ extraMetadata),
+           diagnostics := nodeDiagnostics }
 
 def isMonadicExpr (e : Expr) : Bool :=
   isMonadBind e || isStateGet e || isStatePut e || isStateModify e || isThrow e || isCatch e
@@ -82,7 +90,7 @@ def findCurrentNode (nodes : Array EffectNode) (position : Lsp.Position) (text :
   best.map (·.1)
 
 def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (text : FileMap)
-    : IO (Option GenericDag) := do
+    (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
   let rules ← registry.getRules
   let (terms, allPositions) := collectTermsAndPositions infoTree
   let some term := findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·)
@@ -98,7 +106,7 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
 
   if nodes.isEmpty then return none
 
-  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text
+  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text diagnostics
   return some {
     displayStyle := .effectflow
     blockName := getBlockName infoTree
