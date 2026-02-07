@@ -56,13 +56,12 @@ def main (args : List String) : IO UInt32 := do
     let result ← elaborateFile config.filePath config.position
 
     if result.messages.hasErrors then
-      IO.eprintln "Elaboration failed with errors:"
+      IO.eprintln "Elaboration had errors (continuing anyway):"
       for msg in result.messages.toList.filter (·.severity == .error) do
         let text ← msg.data.toString
         IO.eprintln s!"  [line {msg.pos.line}, col {msg.pos.column}] {text}"
-      return 1
 
-    log! s!"Elaboration succeeded. InfoTrees: {result.infoTrees.size}"
+    log! s!"Elaboration completed. InfoTrees: {result.infoTrees.size}"
     log! s!"Computing DAG at position {config.position.line + 1}:{config.position.character + 1}..."
 
     let fileUri ← filePathToUri config.filePath

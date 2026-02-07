@@ -8,6 +8,7 @@ import LeanPrism.EffectFlow.Compute
 import LeanPrism.SemanticTableau.InfoTreeParser
 import LeanPrism.SemanticTableau.Builder
 import LeanPrism.NameUtils
+import LeanPrism.Logging
 
 /-!
 # DAG Generator
@@ -17,7 +18,7 @@ Shared classification and dispatch for computing a `GenericDag` from an
 -/
 
 open Lean Elab Server
-open LeanPrism.SemanticTableau.InfoTreeParser (parseInfoTree)
+open LeanPrism.SemanticTableau.InfoTreeParser (parseInfoTree goalsAt?)
 open LeanPrism.SemanticTableau (GenericDag.buildProof)
 open LeanPrism.Elaboration (ElaborationResult elaborateCode)
 
@@ -33,23 +34,48 @@ inductive DagKind
   | effectFlow
   | dataFlow
 
-/-- Pure, deterministic classification of an InfoTree. -/
-def classifyTree (tree : InfoTree) : DagKind :=
-  if !LeanPrism.DataFlow.isTermModeTree tree then .proof
-  else if LeanPrism.EffectFlow.isEffectfulTree tree then .effectFlow
-  else .dataFlow
+/-- Check if there are TacticInfo nodes at the cursor position.
+    This is the most reliable way to detect if we're in a tactic proof,
+    even when there are elaboration errors. -/
+def hasTacticInfoAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position) : Bool :=
+  let hoverPos := fileMap.lspPosToUtf8Pos position
+  !(goalsAt? tree fileMap hoverPos).isEmpty
 
-/-- Classify `tree` and run the matching builder. -/
+/-- Position-aware classification of an InfoTree.
+    First checks for TacticInfo at the cursor position (most reliable),
+    then falls back to tree-wide heuristics. -/
+def classifyTree (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position) : IO DagKind := do
+  -- First: check if there are any TacticInfo nodes at the cursor position
+  -- This is the most reliable indicator that we're in a tactic proof
+  if hasTacticInfoAtPosition tree fileMap position then
+    return .proof
+  -- Second: check block kind (theorem/lemma/example are always proofs)
+  let blockKind := LeanPrism.getBlockKind tree
+  if blockKind.isSome && blockKind.any (fun k => k ∈ ["theorem", "lemma", "example"]) then
+    return .proof
+  -- Third: fall back to tree-wide heuristics
+  let isTermMode := LeanPrism.DataFlow.isTermModeTree tree
+  let isEffectful := LeanPrism.EffectFlow.isEffectfulTree tree
+  if !isTermMode then return .proof
+  else if isEffectful then return .effectFlow
+  else return .dataFlow
+
+/-- Classify `tree` and run the matching builder.
+    For proof trees, always returns a proof DAG (possibly empty) to prevent
+    fallback to dataflow when parsing fails due to elaboration errors. -/
 def computeDag (tree : InfoTree) (position : Lsp.Position)
-    (ctx : DagContext) : IO (Option GenericDag) :=
-  match classifyTree tree with
+    (ctx : DagContext) : IO (Option GenericDag) := do
+  match ← classifyTree tree ctx.fileMap position with
   | .proof => do
-    let some r ← parseInfoTree tree ctx.fileMap ctx.fileUri
-      | return none
-    if r.steps.isEmpty then return none
     let name := LeanPrism.getBlockName tree
-    let kind := LeanPrism.getBlockKind tree
-    return some (GenericDag.buildProof r.steps position name kind)
+    let blockKind := LeanPrism.getBlockKind tree
+    let some r ← parseInfoTree tree ctx.fileMap ctx.fileUri
+      | return some { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
+                      blockName := name, blockKind := blockKind }
+    if r.steps.isEmpty then
+      return some { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
+                    blockName := name, blockKind := blockKind }
+    return some (GenericDag.buildProof r.steps position name blockKind)
   | .effectFlow =>
     LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap
   | .dataFlow =>

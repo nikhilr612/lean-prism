@@ -148,14 +148,32 @@ def isByProofTactic (tacticInfo : Elab.TacticInfo) : Bool :=
   | .atom _ val => val ∈ ["trivial", "assumption", "rfl", "decide"]
   | _ => false
 
+/-- Check if syntax contains a `by` keyword indicating tactic mode. -/
+private partial def hasBySyntax (stx : Syntax) : Bool :=
+  match stx with
+  | .atom _ val => val == "by"
+  | .node _ kind args =>
+    -- Check if it's a byTactic node
+    kind.toString.startsWith "Lean.Parser.Term.byTactic" ||
+    -- Or recursively check children
+    args.any hasBySyntax
+  | _ => false
+
+/-- Check if tree is a term-mode (non-tactic) definition.
+    Returns false if ANY TacticInfo is present, or if the syntax contains `by`.
+    This ensures elaboration errors in tactic proofs don't cause misclassification. -/
 def isTermModeTree (infoTree : InfoTree) : Bool :=
-  let (hasTermInfo, hasByProofTactic) :=
-    infoTree.foldInfo (init := (false, false)) fun _ info (ht, hp) =>
+  let (hasTermInfo, hasAnyTacticInfo, hasByKeyword) :=
+    infoTree.foldInfo (init := (false, false, false)) fun _ info (ht, hp, hb) =>
+      let syntaxHasBy := hasBySyntax info.stx
       match info with
-      | .ofTermInfo _ => (true, hp)
-      | .ofTacticInfo ti => (ht, hp || isByProofTactic ti)
-      | _ => (ht, hp)
-  hasTermInfo && !hasByProofTactic
+      | .ofTermInfo ti =>
+        -- Debug: check if this term's parent syntax contains by
+        let parentHasBy := ti.stx.getKind.toString.startsWith "Lean.Parser.Term.byTactic"
+        (true, hp, hb || syntaxHasBy || parentHasBy)
+      | .ofTacticInfo _ => (ht, true, hb || syntaxHasBy)
+      | _ => (ht, hp, hb || syntaxHasBy)
+  hasTermInfo && !hasAnyTacticInfo && !hasByKeyword
 
 abbrev Rule := LeanPrism.Rule DecomposeResult
 
