@@ -190,6 +190,27 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
   let steps := formatRewriteSteps tInfo.stx acc.steps
   let position := getSourceRange sub pctx.text
   let changes ← computeGoalChanges pctx ctx tInfo
+
+  -- If no goal changes but tactic exists, create a "no-op" step to track the tactic
+  -- This ensures failed tactics like `simp_all` that make no progress get nodes
+  if changes.isEmpty then
+    let nav := pctx.toNavigationContext
+    match tInfo.goalsBefore.head? with
+    | some goalId =>
+      let some goalBefore ← formatGoal ctx goalId nav | return acc
+      -- Check if this goal was already processed by a child step
+      if acc.allGoals.contains goalBefore then return acc
+      let noOpStep : ParsedStep := {
+        tacticString
+        goalBefore
+        goalsAfter := [goalBefore]  -- Goal unchanged
+        hypothesisDependencies := []
+        spawnedGoals := []
+        position
+      }
+      return { steps := [noOpStep] ++ acc.steps, allGoals := acc.allGoals.insert goalBefore }
+    | none => return acc
+
   let currentGoals := changes.flatMap fun c => c.goalBefore :: c.goalsAfter
   let allGoals := acc.allGoals.insertMany currentGoals
   let stepGoals := steps.flatMap fun s => s.goalsAfter ++ s.spawnedGoals

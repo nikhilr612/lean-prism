@@ -11,6 +11,22 @@ open LeanPrism.SemanticTableau.InfoTreeParser
 open LeanPrism.SemanticTableau (TacticProofState.diffBefore TacticProofState.diffAfter)
 open LeanPrism (getBlockName getBlockKind)
 
+/-- Extract diagnostics from MessageLog that overlap with a given source range. -/
+def extractDiagnosticsForRange (messages : MessageLog) (range : SourceRange)
+    : IO (Array LeanPrism.DiagnosticInfo) := do
+  let relevant := messages.toList.filter fun msg =>
+    -- msg.pos is a Position with line/column (1-indexed)
+    -- range uses Lsp.Position (0-indexed)
+    let msgLine := msg.pos.line - 1  -- Convert to 0-indexed
+    msgLine >= range.start.line && msgLine <= range.stop.line
+  relevant.toArray.mapM fun msg => do
+    let text ← msg.data.toString
+    let sev : LeanPrism.DiagnosticSeverity := match msg.severity with
+      | .error => .error
+      | .warning => .warning
+      | _ => .info
+    return { message := text, severity := sev }
+
 /-- A single node in the proof DAG: one tactic application producing one goal -/
 structure ExpandedStep where
   tacticString : String
@@ -41,8 +57,9 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
 
 def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     (blockName : Option String := none)
-    (blockKind : Option String := none) : GenericDag :=
-  if steps.isEmpty then { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } else
+    (blockKind : Option String := none)
+    (messages : MessageLog := {}) : IO GenericDag := do
+  if steps.isEmpty then return { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] }
 
   let expandedSteps := expandSteps steps
   let stepsArray := expandedSteps.toArray
@@ -87,7 +104,8 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       result := result.set! idx depth
     return result
 
-  let nodes := stepsArray.mapIdx fun idx step =>
+  -- Build nodes with diagnostics
+  let nodes : Array GraphNode ← stepsArray.mapIdxM fun idx step => do
     let goalBefore := step.goalBefore.obligation
     let goalAfter := step.goalAfter.map (·.obligation)
     let hypsBefore := (step.goalBefore.hypotheses.filter (·.name != "")).toArray
@@ -125,14 +143,19 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       ("referenced_theorems", Json.arr #[])
     ]
 
-    { id := idx
-      content := .plain step.tacticString
-      kind := "tactic"
-      position := step.position.start
-      edges := edges
-      parent := parentOf[idx]?.join
-      depth := depths[idx]?.getD 0
-      metadata := metadata : GraphNode }
+    -- Extract diagnostics for this node's source range
+    let diagnostics ← extractDiagnosticsForRange messages step.position
+
+    return {
+      id := idx,
+      content := .plain step.tacticString,
+      kind := some "tactic",
+      position := step.position.start,
+      edges := edges,
+      parent := parentOf[idx]?.join,
+      depth := depths[idx]?.getD 0,
+      metadata := metadata,
+      diagnostics := diagnostics : GraphNode }
 
   let rootCandidates := nodes.toList.filterMap fun n =>
     if n.parent.isNone then some n.id else none
@@ -152,14 +175,15 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
           bestPos := pos
     return best
 
-  { displayStyle := .proof
-    nodes := nodes
-    rootNodeId := root
-    orphans := orphans
-    currentNodeId := currentNodeId
-    blockName := blockName
-    blockKind := blockKind
-    blockOutput := none
+  return {
+    displayStyle := .proof,
+    nodes := nodes,
+    rootNodeId := root,
+    orphans := orphans,
+    currentNodeId := currentNodeId,
+    blockName := blockName,
+    blockKind := blockKind,
+    blockOutput := none,
     metadata := Json.mkObj [] }
 
 end LeanPrism.SemanticTableau

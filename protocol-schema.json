@@ -55,6 +55,28 @@
       ],
       "description": "Indicates how the lean-prism server is running. 'Library' mode uses 'lake serve' and requires the target project to have 'import LeanPrism' in its source files. 'Standalone' mode uses the lean-prism binary directly and works without any imports, but may have reduced functionality."
     },
+    "DiagnosticSeverity": {
+      "type": "string",
+      "enum": ["error", "warning", "info"],
+      "description": "The severity level of a diagnostic message."
+    },
+    "DiagnosticInfo": {
+      "type": "object",
+      "description": "A diagnostic message (error, warning, or info) associated with a tactic or expression.",
+      "x-field-order": ["message", "severity"],
+      "properties": {
+        "message": {
+          "type": "string",
+          "description": "The diagnostic message text."
+        },
+        "severity": {
+          "$ref": "#/$defs/DiagnosticSeverity",
+          "description": "The severity level of the diagnostic."
+        }
+      },
+      "required": ["message", "severity"],
+      "additionalProperties": false
+    },
     "SubexpressionDiffTag": {
       "type": "string",
       "enum": [
@@ -294,7 +316,7 @@
     "GraphNode": {
       "type": "object",
       "description": "A node in the unified graph with content, edges, and extensible metadata. Used by all display styles (proof, dataflow, effectflow).",
-      "x-field-order": ["id", "content", "kind", "position", "edges", "parent", "depth", "metadata"],
+      "x-field-order": ["id", "content", "kind", "position", "edges", "parent", "depth", "metadata", "diagnostics"],
       "properties": {
         "id": {
           "type": "integer",
@@ -337,6 +359,14 @@
           "additionalProperties": true,
           "default": {},
           "description": "Display-style-specific data."
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticInfo"
+          },
+          "default": [],
+          "description": "Diagnostics (errors/warnings) associated with this node's tactic."
         }
       },
       "required": ["id", "content", "position"],

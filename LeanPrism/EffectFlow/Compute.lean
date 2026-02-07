@@ -40,6 +40,30 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
 def isMonadicExpr (e : Expr) : Bool :=
   isMonadBind e || isStateGet e || isStatePut e || isStateModify e || isThrow e || isCatch e
 
+/-- Check if tree contains monadic expressions at the cursor position.
+    This is position-aware to prevent misclassification when only part of
+    a file uses monadic expressions. -/
+def isEffectfulAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position) : Bool :=
+  let terms := collectTerms tree
+  terms.any fun t =>
+    if !isMonadicExpr t.termInfo.expr then false
+    else
+      -- Check if this term's position overlaps with cursor
+      match t.startPos, t.endPos with
+      | some startPos, some endPos =>
+        let startLsp := fileMap.utf8PosToLspPos startPos
+        let endLsp := fileMap.utf8PosToLspPos endPos
+        startLsp.line <= position.line && endLsp.line >= position.line
+      | some startPos, none =>
+        let startLsp := fileMap.utf8PosToLspPos startPos
+        startLsp.line <= position.line
+      | none, some endPos =>
+        let endLsp := fileMap.utf8PosToLspPos endPos
+        endLsp.line >= position.line
+      | none, none => false
+
+/-- Check if tree contains any monadic expressions (tree-wide, not position-aware).
+    Prefer `isEffectfulAtPosition` for classification to avoid misclassification. -/
 def isEffectfulTree (infoTree : InfoTree) : Bool :=
   (collectTerms infoTree).any fun t => isMonadicExpr t.termInfo.expr
 

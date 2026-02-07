@@ -72,7 +72,9 @@ structure GetProofDagResult where
 def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
   let ctx : DagContext := { fileMap := doc.meta.text, fileUri := doc.meta.uri }
-  Generator.computeDag snap.infoTree position ctx
+  -- Pass messages from command state for diagnostic extraction
+  let messages := snap.cmdState.messages
+  Generator.computeDag snap.infoTree position ctx messages
 
 @[server_rpc_method]
 def getProofDag (params : GetProofDagParams) : RequestM (RequestTask GetProofDagResult) := do

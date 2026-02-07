@@ -18,7 +18,7 @@ Shared classification and dispatch for computing a `GenericDag` from an
 -/
 
 open Lean Elab Server
-open LeanPrism.SemanticTableau.InfoTreeParser (parseInfoTree goalsAt?)
+open LeanPrism.SemanticTableau.InfoTreeParser (parseInfoTree goalsAt? SourceRange)
 open LeanPrism.SemanticTableau (GenericDag.buildProof)
 open LeanPrism.Elaboration (ElaborationResult elaborateCode)
 
@@ -33,6 +33,38 @@ inductive DagKind
   | proof
   | effectFlow
   | dataFlow
+  deriving Repr
+
+instance : ToString DagKind where
+  toString
+    | .proof => "proof"
+    | .effectFlow => "effectFlow"
+    | .dataFlow => "dataFlow"
+
+/-- Reason for how the classification was determined.
+    Ordered from highest to lowest confidence. -/
+inductive ClassificationReason
+  | tacticInfoAtPosition   -- Highest: TacticInfo found at cursor
+  | blockKindIsProof       -- High: Block declared as theorem/lemma/example
+  | hasEffectfulTerms      -- Medium: Monadic expressions at position
+  | treeModeHeuristic      -- Low: Fallback based on isTermModeTree
+  deriving Repr
+
+instance : ToString ClassificationReason where
+  toString
+    | .tacticInfoAtPosition => "tacticInfoAtPosition"
+    | .blockKindIsProof => "blockKindIsProof"
+    | .hasEffectfulTerms => "hasEffectfulTerms"
+    | .treeModeHeuristic => "treeModeHeuristic"
+
+/-- Result of tree classification with the reason for the decision. -/
+structure ClassificationResult where
+  kind : DagKind
+  reason : ClassificationReason
+  deriving Repr
+
+instance : ToString ClassificationResult where
+  toString r := s!"{r.kind} ({r.reason})"
 
 /-- Check if there are TacticInfo nodes at the cursor position.
     This is the most reliable way to detect if we're in a tactic proof,
@@ -42,30 +74,41 @@ def hasTacticInfoAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Ls
   !(goalsAt? tree fileMap hoverPos).isEmpty
 
 /-- Position-aware classification of an InfoTree.
-    First checks for TacticInfo at the cursor position (most reliable),
-    then falls back to tree-wide heuristics. -/
-def classifyTree (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position) : IO DagKind := do
-  -- First: check if there are any TacticInfo nodes at the cursor position
-  -- This is the most reliable indicator that we're in a tactic proof
+    Returns both the classification and the reason for diagnostics.
+    Priority chain (highest to lowest confidence):
+    1. TacticInfo at cursor position
+    2. Block kind (theorem/lemma/example)
+    3. Effectful terms at position
+    4. Tree-wide term mode heuristic -/
+def classifyTree (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position)
+    : IO ClassificationResult := do
+  -- Priority 1: Position-specific TacticInfo (most reliable)
   if hasTacticInfoAtPosition tree fileMap position then
-    return .proof
-  -- Second: check block kind (theorem/lemma/example are always proofs)
+    return { kind := .proof, reason := .tacticInfoAtPosition }
+
+  -- Priority 2: Block kind (theorem/lemma/example are always proofs)
   let blockKind := LeanPrism.getBlockKind tree
   if blockKind.isSome && blockKind.any (fun k => k ∈ ["theorem", "lemma", "example"]) then
-    return .proof
-  -- Third: fall back to tree-wide heuristics
-  let isTermMode := LeanPrism.DataFlow.isTermModeTree tree
-  let isEffectful := LeanPrism.EffectFlow.isEffectfulTree tree
-  if !isTermMode then return .proof
-  else if isEffectful then return .effectFlow
-  else return .dataFlow
+    return { kind := .proof, reason := .blockKindIsProof }
+
+  -- Priority 3: Position-specific effectfulness
+  if LeanPrism.EffectFlow.isEffectfulAtPosition tree fileMap position then
+    return { kind := .effectFlow, reason := .hasEffectfulTerms }
+
+  -- Priority 4: Tree-wide heuristic (fallback)
+  if !LeanPrism.DataFlow.isTermModeTree tree then
+    return { kind := .proof, reason := .treeModeHeuristic }
+
+  return { kind := .dataFlow, reason := .treeModeHeuristic }
 
 /-- Classify `tree` and run the matching builder.
     For proof trees, always returns a proof DAG (possibly empty) to prevent
-    fallback to dataflow when parsing fails due to elaboration errors. -/
+    fallback to dataflow when parsing fails due to elaboration errors.
+    If `messages` is provided, diagnostics will be attached to nodes. -/
 def computeDag (tree : InfoTree) (position : Lsp.Position)
-    (ctx : DagContext) : IO (Option GenericDag) := do
-  match ← classifyTree tree ctx.fileMap position with
+    (ctx : DagContext) (messages : MessageLog := {}) : IO (Option GenericDag) := do
+  let classification ← classifyTree tree ctx.fileMap position
+  match classification.kind with
   | .proof => do
     let name := LeanPrism.getBlockName tree
     let blockKind := LeanPrism.getBlockKind tree
@@ -75,7 +118,7 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
     if r.steps.isEmpty then
       return some { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
                     blockName := name, blockKind := blockKind }
-    return some (GenericDag.buildProof r.steps position name blockKind)
+    return some (← GenericDag.buildProof r.steps position name blockKind messages)
   | .effectFlow =>
     LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap
   | .dataFlow =>
@@ -83,9 +126,9 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
 
 /-- Try each tree in order, returning the first successful DAG. -/
 def computeDagFromTrees (trees : PersistentArray InfoTree)
-    (position : Lsp.Position) (ctx : DagContext) : IO (Option GenericDag) := do
+    (position : Lsp.Position) (ctx : DagContext) (messages : MessageLog := {}) : IO (Option GenericDag) := do
   for tree in trees.toList do
-    let dag ← computeDag tree position ctx
+    let dag ← computeDag tree position ctx messages
     if dag.isSome then return dag
   return none
 
@@ -96,6 +139,6 @@ def elaborateAndComputeDag (code : String) (line col : Nat)
   if !result.succeeded then return none
   let position : Lsp.Position := ⟨line, col⟩
   let ctx : DagContext := { fileMap := result.fileMap, fileUri := s!"file://{fileName}" }
-  computeDagFromTrees result.infoTrees position ctx
+  computeDagFromTrees result.infoTrees position ctx result.messages
 
 end LeanPrism.Generator

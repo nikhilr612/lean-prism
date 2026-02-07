@@ -66,7 +66,7 @@ def main (args : List String) : IO UInt32 := do
 
     let fileUri ← filePathToUri config.filePath
     let ctx : DagContext := { fileMap := result.fileMap, fileUri }
-    match ← computeDagFromTrees result.infoTrees config.position ctx with
+    match ← computeDagFromTrees result.infoTrees config.position ctx result.messages with
     | some dag =>
       IO.println (toJson dag).pretty
       return 0
