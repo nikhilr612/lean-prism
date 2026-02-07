@@ -134,6 +134,7 @@ def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     username := username?
     id := id.name.toString
     navigationLocations := none
+    hypotheses := hyps.toArray
   }
   return some { obligation, hypotheses := hyps, mvarId := id }
 

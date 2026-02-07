@@ -25,6 +25,8 @@ structure ProofObligation where
   id : String
   isRemoved : Bool := false
   navigationLocations : Option PreresolvedNavigationTargets := none
+  /-- Per-goal hypotheses, capturing the local context specific to this goal -/
+  hypotheses : Array ProofContextHypothesis := #[]
   deriving Inhabited, ToJson, FromJson
 
 structure TacticProofState where

@@ -11,20 +11,56 @@ open LeanPrism.SemanticTableau.InfoTreeParser
 open LeanPrism.SemanticTableau (TacticProofState.diffBefore TacticProofState.diffAfter)
 open LeanPrism (getBlockName getBlockKind)
 
+/-- A single node in the proof DAG: one tactic application producing one goal -/
+structure ExpandedStep where
+  tacticString : String
+  position : SourceRange
+  goalBefore : ParsedGoal
+  goalAfter : Option ParsedGoal  -- None means goal completed
+  hypothesisDependencies : List String
+  deriving Inhabited
+
+/-- Expand steps so each resulting goal gets its own node -/
+def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
+  steps.flatMap fun step =>
+    if step.goalsAfter.isEmpty then
+      -- Goal completed
+      [{ tacticString := step.tacticString
+         position := step.position
+         goalBefore := step.goalBefore
+         goalAfter := none
+         hypothesisDependencies := step.hypothesisDependencies }]
+    else
+      -- One node per resulting goal
+      step.goalsAfter.map fun goalAfter =>
+        { tacticString := step.tacticString
+          position := step.position
+          goalBefore := step.goalBefore
+          goalAfter := some goalAfter
+          hypothesisDependencies := step.hypothesisDependencies }
+
 def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     (blockName : Option String := none)
     (blockKind : Option String := none) : GenericDag :=
   if steps.isEmpty then { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } else
-  let stepsArray := steps.toArray
+
+  let expandedSteps := expandSteps steps
+  let stepsArray := expandedSteps.toArray
+
+  -- Map from goal ID to the node that produces it
   let goalToProducer : Std.HashMap String Nat := Id.run do
     let mut m : Std.HashMap String Nat := {}
     for h : idx in [:stepsArray.size] do
       let step := stepsArray[idx]
-      for goal in step.goalsAfter do
-        m := m.insert goal.mvarId.name.toString idx
+      if let some goalAfter := step.goalAfter then
+        m := m.insert goalAfter.mvarId.name.toString idx
     return m
+
+  -- Find parent for each node (the node that produced this node's goalBefore)
   let parentOf : Array (Option Nat) := stepsArray.map fun step =>
     goalToProducer.get? step.goalBefore.mvarId.name.toString
+
+  -- Build children lists
   let childrenOf : Array (List Nat) := Id.run do
     let mut result : Array (List Nat) := stepsArray.map (fun _ => [])
     for h : childIdx in [:parentOf.size] do
@@ -32,6 +68,8 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
         if parentIdx < result.size then
           result := result.modify parentIdx (childIdx :: ·)
     return result
+
+  -- Calculate depths
   let depths : Array Nat := Id.run do
     let mut result := stepsArray.map (fun _ => 0)
     for h : idx in [:stepsArray.size] do
@@ -48,13 +86,15 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
         | _ => break
       result := result.set! idx depth
     return result
+
   let nodes := stepsArray.mapIdx fun idx step =>
     let goalBefore := step.goalBefore.obligation
-    let goalsAfter := (step.goalsAfter.map (·.obligation)).toArray
+    let goalAfter := step.goalAfter.map (·.obligation)
     let hypsBefore := (step.goalBefore.hypotheses.filter (·.name != "")).toArray
-    let hypsAfter := match step.goalsAfter.head? with
+    let hypsAfter := match step.goalAfter with
       | some g => (g.hypotheses.filter (·.name != "")).toArray
       | none => hypsBefore
+
     let hypIdsBefore : Std.HashSet String := Std.HashSet.ofArray (hypsBefore.map (·.id))
     let newHypothesisIndices := Id.run do
       let mut result : Array Nat := #[]
@@ -63,13 +103,20 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
         if !hypIdsBefore.contains hyp.id then
           result := result.push i
       return result
+
+    let goalsAfterArray := match goalAfter with
+      | some g => #[g]
+      | none => #[]
+
     let rawStateBefore : TacticProofState := { goals := #[goalBefore], hypotheses := hypsBefore }
-    let rawStateAfter : TacticProofState := { goals := goalsAfter, hypotheses := hypsAfter }
+    let rawStateAfter : TacticProofState := { goals := goalsAfterArray, hypotheses := hypsAfter }
     let proofStateBefore := TacticProofState.diffBefore rawStateBefore rawStateAfter
     let proofStateAfter := TacticProofState.diffAfter rawStateBefore rawStateAfter
+
     let childIds := (childrenOf[idx]?.getD []).toArray
     let edges := childIds.map fun childId =>
       { target := childId, label := none, kind := none, attributes := Json.mkObj [] : GraphEdge }
+
     let metadata := Json.mkObj [
       ("proof_state_before", toJson proofStateBefore),
       ("proof_state_after", toJson proofStateAfter),
@@ -77,6 +124,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
       ("referenced_theorems", Json.arr #[])
     ]
+
     { id := idx
       content := .plain step.tacticString
       kind := "tactic"
@@ -85,11 +133,13 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       parent := parentOf[idx]?.join
       depth := depths[idx]?.getD 0
       metadata := metadata : GraphNode }
+
   let rootCandidates := nodes.toList.filterMap fun n =>
     if n.parent.isNone then some n.id else none
   let (root, orphans) := match rootCandidates with
     | [] => (none, #[])
     | r :: rest => (some r, rest.toArray)
+
   let currentNodeId : Option Nat := Id.run do
     let mut best : Option Nat := none
     let mut bestPos : Lsp.Position := ⟨0, 0⟩
@@ -101,6 +151,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
           best := some node.id
           bestPos := pos
     return best
+
   { displayStyle := .proof
     nodes := nodes
     rootNodeId := root
