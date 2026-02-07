@@ -18,7 +18,19 @@ namespace LeanPrism.EffectFlow
 def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMap)
     (diagnostics : DiagnosticsArray := #[]) : IO GraphNode := do
   let nodePpCtx := { ppCtx with lctx := node.lctx }
-  let exprStr ← ppExprStr nodePpCtx node.displayExpr
+  -- Try to extract source text from FileMap using position range, fall back to pretty-printing
+  let exprStr ← match node.position, node.endPosition with
+    | some startOff, some endOff =>
+      -- Extract original source text from the file using String.Pos.Raw
+      let sourceText := String.Pos.Raw.extract text.source ⟨startOff⟩ ⟨endOff⟩
+      -- Use source text if non-empty, otherwise fall back to pretty-printing
+      if sourceText.trimAscii.isEmpty then
+        ppExprStr nodePpCtx node.displayExpr
+      else
+        pure sourceText.trimAscii.toString
+    | _, _ =>
+      -- No position info, fall back to pretty-printing
+      ppExprStr nodePpCtx node.displayExpr
   let baseMetadata : List (String × Json) := [
     ("forward", Json.str node.forward),
     ("backward", Json.str node.backward),
@@ -39,7 +51,13 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
   let lspPos := position.getD ⟨0, 0⟩
   -- Extract diagnostics for this node's position (use single line as source range)
   let nodeRange : SourceRange := { start := lspPos, stop := lspPos }
-  let nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
+  let mut nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
+  -- Add synthetic diagnostic for nodes that call erroring definitions
+  if node.extraMetadata.any (·.1 == "hasDefinitionError") then
+    nodeDiagnostics := nodeDiagnostics.push {
+      severity := .error
+      message := "Definition contains errors"
+    }
   return { id := node.id, content := .plain exprStr, kind := node.kind,
            position := lspPos, edges, parent := node.parent, depth := node.depth,
            metadata := Json.mkObj (baseMetadata ++ extraMetadata),

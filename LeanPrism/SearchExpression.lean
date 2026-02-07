@@ -46,19 +46,21 @@ def collectExprPositions (infoTree : InfoTree) : Array (Expr × Nat) :=
     | _ => arr
   unsorted.insertionSort fun (_, p1) (_, p2) => p1 < p2
 
-/-- Collect terms and expression positions in a single InfoTree traversal. -/
+/-- Collect terms and expression positions (with optional end positions) in a single InfoTree traversal. -/
 def collectTermsAndPositions (infoTree : InfoTree)
-    : Array CollectedTerm × Array (Expr × Nat) :=
+    : Array CollectedTerm × Array (Expr × Nat × Option Nat) :=
   let (terms, unsorted) := infoTree.foldInfo (init := (#[], #[])) fun ctx info (terms, positions) =>
     match info with
     | .ofTermInfo termInfo =>
       let terms' := terms.push { ctx, termInfo, startPos := info.pos?, endPos := info.tailPos? }
       let positions' := match info.pos? with
-        | some pos => positions.push (termInfo.expr, pos.byteIdx)
+        | some pos =>
+          let endPos := info.tailPos?.map (·.byteIdx)
+          positions.push (termInfo.expr, pos.byteIdx, endPos)
         | none => positions
       (terms', positions')
     | _ => (terms, positions)
-  (terms, unsorted.insertionSort fun (_, p1) (_, p2) => p1 < p2)
+  (terms, unsorted.insertionSort fun (_, p1, _) (_, p2, _) => p1 < p2)
 
 /-! ## Outermost Expression Finding -/
 
