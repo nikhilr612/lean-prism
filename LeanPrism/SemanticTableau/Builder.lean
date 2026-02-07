@@ -1,5 +1,6 @@
 import Lean
 import LeanPrism.Protocol
+import LeanPrism.Logging
 import LeanPrism.SemanticTableau.InfoTreeParser
 import LeanPrism.SemanticTableau.DiffComputation
 
@@ -10,14 +11,19 @@ namespace LeanPrism.SemanticTableau
 open LeanPrism.SemanticTableau.InfoTreeParser
 open LeanPrism.SemanticTableau (TacticProofState.diffBefore TacticProofState.diffAfter)
 open LeanPrism (getBlockName getBlockKind)
+open scoped LeanPrism
+
+def rangeHasErrorDiagnostics (messages : MessageLog) (range : SourceRange) : Bool :=
+  messages.toList.any fun msg =>
+    let msgLine := msg.pos.line - 1
+    msgLine >= range.start.line && msgLine <= range.stop.line &&
+    msg.severity == .error
 
 /-- Extract diagnostics from MessageLog that overlap with a given source range. -/
 def extractDiagnosticsForRange (messages : MessageLog) (range : SourceRange)
     : IO (Array LeanPrism.DiagnosticInfo) := do
   let relevant := messages.toList.filter fun msg =>
-    -- msg.pos is a Position with line/column (1-indexed)
-    -- range uses Lsp.Position (0-indexed)
-    let msgLine := msg.pos.line - 1  -- Convert to 0-indexed
+    let msgLine := msg.pos.line - 1
     msgLine >= range.start.line && msgLine <= range.stop.line
   relevant.toArray.mapM fun msg => do
     let text ← msg.data.toString
@@ -35,6 +41,11 @@ structure ExpandedStep where
   goalAfter : Option ParsedGoal  -- None means goal completed
   hypothesisDependencies : List String
   deriving Inhabited
+
+def ExpandedStep.isNoOp (step : ExpandedStep) : Bool :=
+  match step.goalAfter with
+  | some goalAfter => goalAfter.mvarId == step.goalBefore.mvarId
+  | none => false
 
 /-- Expand steps so each resulting goal gets its own node -/
 def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
@@ -59,10 +70,14 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     (blockName : Option String := none)
     (blockKind : Option String := none)
     (messages : MessageLog := {}) : IO GenericDag := do
+  -- Debug: always log message count
+  LeanPrism.logImpl "Builder" s!"buildProof: {steps.length} steps, {messages.toList.length} messages"
   if steps.isEmpty then return { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] }
 
   let expandedSteps := expandSteps steps
-  let stepsArray := expandedSteps.toArray
+  let filteredSteps := expandedSteps.filter fun step =>
+    !step.isNoOp || rangeHasErrorDiagnostics messages step.position
+  let stepsArray := filteredSteps.toArray
 
   -- Map from goal ID to the node that produces it
   -- Skip no-op nodes where goalAfter == goalBefore to avoid self-references

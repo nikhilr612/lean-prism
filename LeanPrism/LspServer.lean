@@ -68,12 +68,37 @@ structure GetProofDagResult where
 
 /-! ## RPC Handler -/
 
+/-- Collect all messages from all snapshots in the document using msgLog (like Paperproof).
+This is necessary because each snapshot only contains messages for its own command,
+but we need all messages for diagnostic extraction. -/
+def collectAllMessages (doc : EditableDocument) : IO MessageLog := do
+  -- Get finished prefix of snapshots without blocking
+  let (snaps, err, done) ← doc.cmdSnaps.getFinishedPrefix
+  LeanPrism.logImpl "LspServer" s!"collectAllMessages: {snaps.length} snapshots, done={done}, err={err.isSome}"
+  let mut messages : MessageLog := {}
+  for snap in snaps do
+    -- Use snap.msgLog directly (like Paperproof), not cmdState.messages
+    let snapMsgs := MessageLog.toList snap.msgLog
+    LeanPrism.logImpl "LspServer" s!"  snap.msgLog.toList: {snapMsgs.length} messages"
+    for msg in snapMsgs do
+      LeanPrism.logImpl "LspServer" s!"    msg at line {msg.pos.line}: {msg.severity}"
+      messages := messages.add msg
+  return messages
+
 /-- Compute DAG from a snapshot using the shared Generator dispatch. -/
 def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
   let ctx : DagContext := { fileMap := doc.meta.text, fileUri := doc.meta.uri }
-  -- Pass messages from command state for diagnostic extraction
-  let messages := snap.cmdState.messages
+  -- Collect messages from all snapshots using msgLog
+  let allMessages ← collectAllMessages doc
+  -- Also include messages from the current snapshot's msgLog
+  let snapMessages := snap.msgLog
+  let combinedList := allMessages.toList ++ snapMessages.toList
+  LeanPrism.logImpl "LspServer" s!"computeDag: all={allMessages.toList.length}, snap={snapMessages.toList.length}, combined={combinedList.length}"
+  -- Combine into one MessageLog (deduplication happens naturally)
+  let mut messages : MessageLog := {}
+  for msg in combinedList do
+    messages := messages.add msg
   Generator.computeDag snap.infoTree position ctx messages
 
 @[server_rpc_method]

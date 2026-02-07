@@ -1,53 +1,55 @@
-/-! # Logic Proofs - Classical and Constructive -/
+ /-- A prime is a number larger than 1 with no trivial divisors -/
+def IsPrime (n : Nat) := 1 < n ∧ ∀ k, 1 < k → k < n → ¬ k ∣ n
 
-theorem contrapositive (p q : Prop) (h : p → q) : ¬q → ¬p := by
-  intro hnq hp
-  exact hnq (h hp)
+/-- Every number larger than 1 has a prime factor -/
+theorem exists_prime_factor :
+    ∀ n, 1 < n → ∃ k, IsPrime k ∧ k ∣ n := by
+  intro n h1
+  -- Either `n` is prime...
 
-theorem double_neg_intro (p : Prop) (hp : p) : ¬¬p := by
-  intro hnp
-  exact hnp hp
+  by_cases hprime : IsPrime n
 
-theorem and_assoc_logic (p q r : Prop) : (p ∧ q) ∧ r ↔ p ∧ (q ∧ r) := by
-  constructor
-  · intro h
-    obtain ⟨⟨hp, hq⟩, hr⟩ := h
-    exact ⟨hp, hq, hr⟩
-  · intro h
-    obtain ⟨hp, hq, hr⟩ := h
-    exact ⟨⟨hp, hq⟩, hr⟩
+  · grind [Nat.dvd_refl]
+  -- ... or it has a non-trivial divisor with a prime factor
+  · obtain ⟨k, _⟩ : ∃ k, 1 < k ∧ k < n ∧ k ∣ n := by
 
-theorem or_assoc_logic (p q r : Prop) : (p ∨ q) ∨ r ↔ p ∨ (q ∨ r) := by
-  constructor
-  · intro h
-    cases h with
-    | inl hpq =>
-      cases hpq with
-      | inl hp => exact Or.inl hp
-      | inr hq => exact Or.inr (Or.inl hq)
-    | inr hr => exact Or.inr (Or.inr hr)
-  · intro h
-    cases h with
-    | inl hp => exact Or.inl (Or.inl hp)
-    | inr hqr =>
-      cases hqr with
-      | inl hq => exact Or.inl (Or.inr hq)
-      | inr hr => exact Or.inr hr
+      simp_all
+       -- simp_all [IsPrime]
+    obtain ⟨p, _, _⟩ := exists_prime_factor k (by grind);
+    grind [Nat.dvd_trans]
 
-theorem de_morgan_and (p q : Prop) : ¬(p ∧ q) ↔ ¬p ∨ ¬q := by
-  constructor
-  · intro h
-    by_cases hp : p
-    · by_cases hq : q
-      · exact False.elim (h ⟨hp, hq⟩)
-      · exact Or.inr hq
-    · exact Or.inl hp
-  · intro h hpq
-    cases h with
-    | inl hnp => exact hnp hpq.1
-    | inr hnq => exact hnq hpq.2
+/-- The factorial, defined recursively, with custom notation -/
+def factorial : Nat → Nat
+  | 0 => 1
+  | n+1 =>
+    let r := factorial n
+    (n + 1) * r
+notation:10000 n "!" => factorial n
 
-theorem iff_intro_example (p q : Prop) (hpq : p → q) (hqp : q → p) : p ↔ q := by
-  constructor
-  · exact hpq
-  · exact hqp
+/-- The factorial is always positive -/
+theorem factorial_pos : ∀ n, 0 < n ! := by
+  intro n; induction n <;>   grind [factorial]
+
+/-- ... and divided by its constituent factors -/
+theorem dvd_factorial : ∀ n, ∀ k ≤ n, 0 < k → k ∣ n ! := by
+  intro n; induction n <;>
+    grind [Nat.dvd_mul_right, Nat.dvd_mul_left_of_dvd, factorial]
+
+/--
+We show that we find arbitrary large (and thus infinitely
+many) prime numbers, by picking an arbitrary number `n`
+and showing that `n! + 1` has a prime factor larger than `n`.
+-/
+theorem InfinitudeOfPrimes : ∀ n, ∃ p > n, IsPrime p := by
+  intro n
+  have : 1 < n ! + 1 := by grind [factorial_pos]
+
+  obtain ⟨p, hp, _⟩ := exists_prime_factor (n ! + 1) this
+
+  suffices ¬p ≤ n by grind
+
+  intro (_ : p ≤ n)
+  have : 1 < p := hp.1
+  have : p ∣ n ! := dvd_factorial n p ‹p ≤ n› (by grind)
+  have := Nat.dvd_sub ‹p ∣ n ! + 1› ‹p ∣ n !›
+  -- grind [Nat.add_sub_cancel_left, Nat.dvd_one]
