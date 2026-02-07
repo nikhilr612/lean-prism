@@ -65,17 +65,23 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
   let stepsArray := expandedSteps.toArray
 
   -- Map from goal ID to the node that produces it
+  -- Skip no-op nodes where goalAfter == goalBefore to avoid self-references
   let goalToProducer : Std.HashMap String Nat := Id.run do
     let mut m : Std.HashMap String Nat := {}
     for h : idx in [:stepsArray.size] do
       let step := stepsArray[idx]
       if let some goalAfter := step.goalAfter then
-        m := m.insert goalAfter.mvarId.name.toString idx
+        -- Only register if this is not a no-op (goal actually changed)
+        if goalAfter.mvarId != step.goalBefore.mvarId then
+          m := m.insert goalAfter.mvarId.name.toString idx
     return m
 
   -- Find parent for each node (the node that produced this node's goalBefore)
-  let parentOf : Array (Option Nat) := stepsArray.map fun step =>
-    goalToProducer.get? step.goalBefore.mvarId.name.toString
+  -- Also filter out self-references as an extra safety check
+  let parentOf : Array (Option Nat) := stepsArray.mapIdx fun idx step =>
+    match goalToProducer.get? step.goalBefore.mvarId.name.toString with
+    | some parentIdx => if parentIdx == idx then none else some parentIdx
+    | none => none
 
   -- Build children lists
   let childrenOf : Array (List Nat) := Id.run do
