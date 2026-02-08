@@ -9,25 +9,33 @@ open Lean Elab
 namespace LeanPrism.SemanticTableau
 
 open LeanPrism.SemanticTableau.InfoTreeParser
-open LeanPrism.SemanticTableau (TacticProofState.diffBefore TacticProofState.diffAfter)
+open LeanPrism.SemanticTableau (TacticProofState.diff)
 open LeanPrism (getBlockName getBlockKind)
 open scoped LeanPrism
 
 /-- Array of (range, diagnostic info) pairs from diagnosticsRef or MessageLog. -/
 abbrev DiagnosticsArray := Array (Lsp.Range × LeanPrism.DiagnosticInfo)
 
+/-- Check if position A is >= position B (line then character). -/
+def positionGe (a b : Lsp.Position) : Bool :=
+  a.line > b.line || (a.line == b.line && a.character >= b.character)
+
+/-- Check if position A is < position B (line then character). -/
+def positionLt (a b : Lsp.Position) : Bool :=
+  a.line < b.line || (a.line == b.line && a.character < b.character)
+
 /-- Check if any error diagnostic overlaps with a source range. -/
 def rangeHasErrorDiagnostics (diagnostics : DiagnosticsArray) (range : SourceRange) : Bool :=
   diagnostics.any fun (diagRange, info) =>
     info.severity == .error &&
-    diagRange.start.line >= range.start.line && diagRange.start.line <= range.stop.line
+    positionGe diagRange.start range.start && positionLt diagRange.start range.stop
 
 /-- Extract diagnostics that overlap with a given source range. -/
 def extractDiagnosticsForRange (diagnostics : DiagnosticsArray) (range : SourceRange)
     : Array LeanPrism.DiagnosticInfo :=
   diagnostics.filterMap fun (diagRange, info) =>
-    -- Check if diagnostic range overlaps with node's source range
-    if diagRange.start.line >= range.start.line && diagRange.start.line <= range.stop.line then
+    -- Check if diagnostic start is within node's source range [start, stop)
+    if positionGe diagRange.start range.start && positionLt diagRange.start range.stop then
       some info
     else
       none
@@ -148,16 +156,14 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
 
     let rawStateBefore : TacticProofState := { goals := #[goalBefore], hypotheses := hypsBefore }
     let rawStateAfter : TacticProofState := { goals := goalsAfterArray, hypotheses := hypsAfter }
-    let proofStateBefore := TacticProofState.diffBefore rawStateBefore rawStateAfter
-    let proofStateAfter := TacticProofState.diffAfter rawStateBefore rawStateAfter
+    let proofState := TacticProofState.diff rawStateBefore rawStateAfter
 
     let childIds := (childrenOf[idx]?.getD []).toArray
     let edges := childIds.map fun childId =>
       { target := childId, label := none, kind := none, attributes := Json.mkObj [] : GraphEdge }
 
     let metadata := Json.mkObj [
-      ("proof_state_before", toJson proofStateBefore),
-      ("proof_state_after", toJson proofStateAfter),
+      ("proof_state", toJson proofState),
       ("new_hypothesis_indices", Json.arr (newHypothesisIndices.map fun i => toJson i)),
       ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
       ("referenced_theorems", Json.arr #[])

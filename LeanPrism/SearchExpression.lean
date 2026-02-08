@@ -199,7 +199,7 @@ def formatLocalBinding (ppCtx : PPContext) (decl : LocalDecl)
   return {
     name := decl.userName.toString
     type := .plain typeStr
-    value := valueStr.map AnnotatedTextTree.plain
+    value := valueStr.map RichText.plain
     id := decl.fvarId.name.toString
     bindingKind := bindingKindFromDecl decl
     isImplicit := decl.binderInfo == .implicit || decl.binderInfo == .strictImplicit

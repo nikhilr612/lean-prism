@@ -77,31 +77,16 @@
       "required": ["message", "severity"],
       "additionalProperties": false
     },
-    "SubexpressionDiffTag": {
+    "DiffStatus": {
       "type": "string",
       "enum": [
-        "wasChanged",
-        "willChange",
-        "wasDeleted",
-        "willDelete",
-        "wasInserted",
-        "willInsert"
+        "added",
+        "removed",
+        "changed"
       ],
-      "description": "Describes how a subexpression differs between the proof state before and after a tactic application. The 'was*' variants indicate changes visible in the 'before' view, while 'will*' variants indicate changes visible in the 'after' view. Used by the TUI to render diff highlighting with appropriate colors."
+      "description": "Describes how a subexpression differs relative to the previous proof state. 'added' means the element is new, 'removed' means it will be deleted, 'changed' means the type was modified."
     },
-    "SubexpressionAnnotation": {
-      "type": "object",
-      "description": "Metadata attached to a subexpression within a tagged text tree. Currently contains only diff information, but may be extended with additional subexpression metadata in the future (e.g., hover information, semantic tokens).",
-      "x-field-order": ["diff_status"],
-      "properties": {
-        "diff_status": {
-          "$ref": "#/$defs/SubexpressionDiffTag",
-          "description": "The diff status of this subexpression, indicating whether and how it changed between proof states. Null or absent if the subexpression is unchanged."
-        }
-      },
-      "additionalProperties": false
-    },
-    "AnnotatedTextTree": {
+    "RichText": {
       "oneOf": [
         {
           "type": "object",
@@ -133,7 +118,7 @@
             "children": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/AnnotatedTextTree"
+                "$ref": "#/$defs/RichText"
               },
               "description": "The child elements to concatenate in order. The final displayed text is the concatenation of all children's text content."
             }
@@ -146,30 +131,30 @@
         },
         {
           "type": "object",
-          "description": "A tagged node that wraps content with subexpression metadata. Used to attach diff highlighting and other annotations to specific parts of an expression.",
-          "x-field-order": ["kind", "subexpression_info", "tagged_content"],
+          "description": "A node that wraps content with diff status. Used to mark parts of an expression as added, removed, or changed.",
+          "x-field-order": ["kind", "diff", "content"],
           "properties": {
             "kind": {
-              "const": "tag"
+              "const": "diff"
             },
-            "subexpression_info": {
-              "$ref": "#/$defs/SubexpressionAnnotation",
-              "description": "Metadata for this subexpression, including diff status for before/after highlighting."
+            "diff": {
+              "$ref": "#/$defs/DiffStatus",
+              "description": "The diff status indicating whether this content was added, removed, or changed."
             },
-            "tagged_content": {
-              "$ref": "#/$defs/AnnotatedTextTree",
-              "description": "The wrapped content that this tag applies to. Can be any variant, allowing for nested tags."
+            "content": {
+              "$ref": "#/$defs/RichText",
+              "description": "The wrapped content that this diff marker applies to."
             }
           },
           "required": [
             "kind",
-            "subexpression_info",
-            "tagged_content"
+            "diff",
+            "content"
           ],
           "additionalProperties": false
         }
       ],
-      "description": "A recursive tree structure for rich text with optional annotations per subexpression. Mirrors Lean's internal TaggedText type and supports diff highlighting for before/after proof state comparison."
+      "description": "A recursive tree structure for rich text with optional diff markers. Supports highlighting added, removed, and changed subexpressions."
     },
     "NavigationTargetLocation": {
       "type": "object",
@@ -228,11 +213,11 @@
           "description": "The user-visible name of the binding as it appears in the code."
         },
         "type": {
-          "$ref": "#/$defs/AnnotatedTextTree",
-          "description": "The type of the binding as an annotated text tree with diff highlighting."
+          "$ref": "#/$defs/RichText",
+          "description": "The type of the binding as rich text with diff highlighting."
         },
         "value": {
-          "$ref": "#/$defs/AnnotatedTextTree",
+          "$ref": "#/$defs/RichText",
           "description": "For let-bindings with explicit values, the bound expression. Null for function parameters or pattern match variables."
         },
         "id": {
@@ -324,7 +309,7 @@
           "description": "Unique identifier for this node within the graph."
         },
         "content": {
-          "$ref": "#/$defs/AnnotatedTextTree",
+          "$ref": "#/$defs/RichText",
           "description": "Primary content (tactic text, expression, effect operation, etc.)."
         },
         "kind": {
@@ -390,7 +375,7 @@
           "description": "The kind of code block (theorem, lemma, def, example, instance, etc.)."
         },
         "block_output": {
-          "$ref": "#/$defs/AnnotatedTextTree",
+          "$ref": "#/$defs/RichText",
           "description": "The output type/signature of the code block."
         },
         "block_input": {

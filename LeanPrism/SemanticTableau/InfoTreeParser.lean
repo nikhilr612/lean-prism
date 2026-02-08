@@ -108,8 +108,8 @@ def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (nav : Navigation
     | none => none
   return {
     name := hypDecl.userName.toString.filterName
-    type := LeanPrism.AnnotatedTextTree.plain typeStr
-    value := valueStr.map LeanPrism.AnnotatedTextTree.plain
+    type := LeanPrism.RichText.plain typeStr
+    value := valueStr.map LeanPrism.RichText.plain
     id := hypDecl.fvarId.name.toString
     isProofTerm := hypDecl.type.isProp
     isTypeclassInstance := false
@@ -130,7 +130,7 @@ def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     | .anonymous => none
     | name => some (toString name.eraseMacroScopes)
   let obligation : LeanPrism.ProofObligation := {
-    type := LeanPrism.AnnotatedTextTree.plain typeStr
+    type := LeanPrism.RichText.plain typeStr
     username := username?
     id := id.name.toString
     navigationLocations := none

@@ -17,24 +17,12 @@ instance : ToString DisplayStyle where
 
 open Lean.Widget (DiffTag)
 
-def SubexpressionDiffTag.fromWidgetDiffTag : DiffTag → SubexpressionDiffTag
-  | .wasChanged => .wasChanged
-  | .willChange => .willChange
-  | .wasDeleted => .wasDeleted
-  | .willDelete => .willDelete
-  | .wasInserted => .wasInserted
-  | .willInsert => .willInsert
+def DiffStatus.fromWidgetDiffTag : DiffTag → DiffStatus
+  | .wasChanged | .willChange => .changed
+  | .wasDeleted | .willDelete => .removed
+  | .wasInserted | .willInsert => .added
 
-def SubexpressionDiffTag.toWidgetDiffTag : SubexpressionDiffTag → DiffTag
-  | .wasChanged => .wasChanged
-  | .willChange => .willChange
-  | .wasDeleted => .wasDeleted
-  | .willDelete => .willDelete
-  | .wasInserted => .wasInserted
-  | .willInsert => .willInsert
-
-instance : Coe DiffTag SubexpressionDiffTag := ⟨SubexpressionDiffTag.fromWidgetDiffTag⟩
-instance : Coe SubexpressionDiffTag DiffTag := ⟨SubexpressionDiffTag.toWidgetDiffTag⟩
+instance : Coe DiffTag DiffStatus := ⟨DiffStatus.fromWidgetDiffTag⟩
 
 /-! ## Position Conversion Functions -/
 
@@ -47,25 +35,25 @@ def LineCharacterPosition.fromLspPosition (p : Lsp.Position) : LineCharacterPosi
 instance : Coe LineCharacterPosition Lsp.Position := ⟨LineCharacterPosition.toLspPosition⟩
 instance : Coe Lsp.Position LineCharacterPosition := ⟨LineCharacterPosition.fromLspPosition⟩
 
-/-! ## AnnotatedTextTree Extension Methods -/
+/-! ## RichText Extension Methods -/
 
-def AnnotatedTextTree.plain (s : String) : AnnotatedTextTree := .text s
+def RichText.plain (s : String) : RichText := .text s
 
-def AnnotatedTextTree.withDiff (t : AnnotatedTextTree) (tag : SubexpressionDiffTag) : AnnotatedTextTree :=
-  .tag { diffStatus := some tag } t
+def RichText.withDiff (t : RichText) (status : DiffStatus) : RichText :=
+  .diff status t
 
-partial def AnnotatedTextTree.toPlainText : AnnotatedTextTree → String
+partial def RichText.toPlainText : RichText → String
   | .text s => s
   | .append children => String.join (children.toList.map (·.toPlainText))
-  | .tag _ content => content.toPlainText
+  | .diff _ content => content.toPlainText
 
-def AnnotatedTextTree.isEmpty (t : AnnotatedTextTree) : Bool :=
+def RichText.isEmpty (t : RichText) : Bool :=
   t.toPlainText.isEmpty
 
-instance : ToString AnnotatedTextTree where
+instance : ToString RichText where
   toString t := t.toPlainText
 
-instance : Coe String AnnotatedTextTree := ⟨AnnotatedTextTree.text⟩
+instance : Coe String RichText := ⟨RichText.text⟩
 
 /-! ## GraphNode and GenericDag instances -/
 

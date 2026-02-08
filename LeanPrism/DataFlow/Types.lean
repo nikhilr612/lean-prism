@@ -126,6 +126,8 @@ def formatBindings (ppCtx : PPContext) (lctx : LocalContext)
     (nav : SearchExpression.NavigationContext) : IO (List ParsedBinding) :=
   lctx.foldrM (init := []) fun decl acc => do
     if decl.isAuxDecl || decl.isImplementationDetail then return acc
+    -- Filter out inaccessible names (containing ✝) - these are internal match scrutinees
+    if decl.userName.toString.any (· == '✝') then return acc
     return (← formatBinding ppCtx decl nav) :: acc
 
 def bindingsToJson (bindings : Array LocalBinding) : Json :=

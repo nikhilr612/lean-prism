@@ -120,7 +120,7 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
     let nodes ← analyze term.termInfo.expr lctx allPositions
     let ty ← Meta.inferType term.termInfo.expr
     let tyStr ← ppExprStr ppCtx ty
-    return (nodes, some (AnnotatedTextTree.plain tyStr))
+    return (nodes, some (RichText.plain tyStr))
 
   if nodes.isEmpty then return none
 
