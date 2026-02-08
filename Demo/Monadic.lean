@@ -1,7 +1,5 @@
 import LeanPrism
 
-/-! ## StateM Examples - State Read/Write Effects -/
-
 structure Counter where
   value : Nat
   operations : Nat
@@ -20,9 +18,7 @@ def double : StateM Counter Nat := do
   pure newValue
 
 def counterSequence : StateM Counter Nat := do
-
   let v1 ← increment
-
   let v2 ← double
   let v3 ← increment
   pure (v1 + v2 + v3)

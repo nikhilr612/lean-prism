@@ -5,37 +5,57 @@ import LeanPrism.SearchExpression
 import LeanPrism.NameUtils
 import LeanPrism.EffectFlow.Traverse
 import LeanPrism.SemanticTableau.Builder
+import LeanPrism.SemanticTableau.DiffComputation
 
 open Lean Elab Server Meta
 open LeanPrism (getBlockName getBlockKind)
-open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr)
+open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr buildBinderCache NavigationContext)
 open LeanPrism.EffectFlow
-open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
+open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange diffRichText)
 open LeanPrism.SemanticTableau.InfoTreeParser (SourceRange)
 
 namespace LeanPrism.EffectFlow
 
-def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMap)
-    (diagnostics : DiagnosticsArray := #[]) : IO GraphNode := do
+def diffBindingsByKey (parent child : Array LocalBinding) : Array LocalBinding :=
+  let parentByName := parent.foldl (init := ({} : Std.HashMap String LocalBinding)) fun m b =>
+    m.insert b.name b
+  let childNames := Std.HashSet.ofArray (child.map (·.name))
+  let updated := child.map fun b =>
+    match parentByName.get? b.name with
+    | some pb => { b with type := diffRichText pb.type b.type }
+    | none => { b with type := b.type.withDiff .added }
+  let removed := parent.filterMap fun b =>
+    if childNames.contains b.name then none
+    else some { b with type := b.type.withDiff .removed }
+  updated ++ removed
+
+def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx : PPContext)
+    (text : FileMap) (diagnostics : DiagnosticsArray := #[]) : IO GraphNode := do
   let nodePpCtx := { ppCtx with lctx := node.lctx }
   -- Try to extract source text from FileMap using position range, fall back to pretty-printing
   let exprStr ← match node.position, node.endPosition with
     | some startOff, some endOff =>
-      -- Extract original source text from the file using String.Pos.Raw
       let sourceText := String.Pos.Raw.extract text.source ⟨startOff⟩ ⟨endOff⟩
-      -- Use source text if non-empty, otherwise fall back to pretty-printing
       if sourceText.trimAscii.isEmpty then
         ppExprStr nodePpCtx node.displayExpr
       else
         pure sourceText.trimAscii.toString
     | _, _ =>
-      -- No position info, fall back to pretty-printing
       ppExprStr nodePpCtx node.displayExpr
+
+  -- Get parent's bindings for comparison
+  let parentBindings := node.parent.bind (fun pid => nodes.find? (·.id == pid))
+    |>.map (·.bindings) |>.getD #[]
+  let diffedBindings := diffBindingsByKey parentBindings node.bindings
+
   let baseMetadata : List (String × Json) := [
     ("forward", Json.str node.forward),
     ("backward", Json.str node.backward),
     ("stateEffect", Json.str node.stateEffect),
     ("fromUnfolding", Json.bool node.fromUnfolding)
+  ]
+  let bindingMetadata : List (String × Json) := [
+    ("bindings", toJson diffedBindings)
   ]
   let extraMetadata := node.extraMetadata.map fun (k, v) => (k, Json.str v)
   let edges := node.children.map fun (childId, edgeKind, edgeLabel) =>
@@ -60,7 +80,7 @@ def effectNodeToGraphNode (node : EffectNode) (ppCtx : PPContext) (text : FileMa
     }
   return { id := node.id, content := .plain exprStr, kind := node.kind,
            position := lspPos, edges, parent := node.parent, depth := node.depth,
-           metadata := Json.mkObj (baseMetadata ++ extraMetadata),
+           metadata := Json.mkObj (baseMetadata ++ bindingMetadata ++ extraMetadata),
            diagnostics := nodeDiagnostics }
 
 def isMonadicExpr (e : Expr) : Bool :=
@@ -108,29 +128,32 @@ def findCurrentNode (nodes : Array EffectNode) (position : Lsp.Position) (text :
   best.map (·.1)
 
 def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (text : FileMap)
-    (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
+    (fileUri : String := "") (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
   let rules ← registry.getRules
   let (terms, allPositions) := collectTermsAndPositions infoTree
   let some term := findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·)
     | return none
 
+  let binderCache := buildBinderCache infoTree text
+  let nav : NavigationContext := { binderCache, fileUri }
+
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := term.ctx.toPPContext lctx
   let (nodes, definitionType) ← term.ctx.runMetaM lctx do
-    let nodes ← analyze term.termInfo.expr lctx allPositions
+    let nodes ← analyze term.termInfo.expr lctx ppCtx nav allPositions
     let ty ← Meta.inferType term.termInfo.expr
     let tyStr ← ppExprStr ppCtx ty
     return (nodes, some (RichText.plain tyStr))
 
   if nodes.isEmpty then return none
 
-  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode node ppCtx text diagnostics
+  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode nodes node ppCtx text diagnostics
   return some {
     displayStyle := .effectflow
     blockName := getBlockName infoTree
     blockKind := getBlockKind infoTree
     blockOutput := definitionType
-    blockInput := ← extractFunctionParams ppCtx lctx
+    blockInput := ← extractFunctionParams ppCtx lctx nav
     nodes := graphNodes
     rootNodeId := (nodes.find? fun n => n.parent.isNone).map (·.id)
     currentNodeId := findCurrentNode nodes position text

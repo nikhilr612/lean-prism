@@ -3,9 +3,11 @@ import Lean.Util.Sorry
 import Std.Data.HashMap
 import LeanPrism.EffectFlow.Types
 import LeanPrism.EffectFlow.MonadPatterns
+import LeanPrism.SearchExpression
 
-open Lean Meta
+open Lean Meta Elab Server
 open LeanPrism.EffectFlow
+open LeanPrism.SearchExpression (NavigationContext formatLocalBinding)
 
 namespace LeanPrism.EffectFlow
 
@@ -14,6 +16,7 @@ structure EffectNode where
   expr : Expr
   displayExpr : Expr
   lctx : LocalContext
+  bindings : Array LocalBinding := #[]
   kind : String
   forward : String := ""
   backward : String := ""
@@ -43,8 +46,15 @@ def getHeadConstName (e : Expr) : Option Name :=
   | .const n _ => some n
   | _ => none
 
+def formatBindingsForNode (lctx : LocalContext) (ppCtx : PPContext)
+    (nav : NavigationContext) : IO (Array LocalBinding) :=
+  lctx.foldrM (init := #[]) fun decl acc => do
+    if LocalDecl.isDisplayable decl then
+      return #[← formatLocalBinding ppCtx decl nav] ++ acc
+    else return acc
 
-partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat := none)
+partial def analyzeExpr (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
+    (nav : NavigationContext) (parentId : Option Nat := none)
     : TraverseM (Option Nat) := do
   let state ← get
   if state.depth >= state.maxDepth then return none
@@ -61,17 +71,26 @@ where
       : TraverseM (Option Nat) := do
     let state ← get
     let nodeId := state.nextId
-    modify fun s => { s with nextId := s.nextId + 1, depth := s.depth + 1 }
+    let displayExpr := result.displayExpr.getD e
+
+    modify fun s => { s with
+      nextId := s.nextId + 1
+      depth := s.depth + 1
+    }
 
     let childInfos ← result.children.foldlM (init := #[]) fun acc (childExpr, edgeKind, edgeLabel) => do
-      match ← analyzeExpr childExpr lctx (some nodeId) with
+      match ← analyzeExpr childExpr lctx ppCtx nav (some nodeId) with
       | some childId => pure (acc.push (childId, edgeKind, edgeLabel))
       | none => pure acc
 
     modify fun s => { s with depth := s.depth - 1 }
 
+    let nodePpCtx := { ppCtx with lctx }
+    let bindings ← formatBindingsForNode lctx nodePpCtx nav
+
     let node : EffectNode := {
-      id := nodeId, expr := e, displayExpr := result.displayExpr.getD e, lctx, kind := result.kind
+      id := nodeId, expr := e, displayExpr, lctx
+      bindings, kind := result.kind
       forward := result.forward
       backward := result.backward
       stateEffect := result.stateEffect.toString
@@ -90,7 +109,6 @@ where
 
     let some (.defnInfo val) := (← getEnv).find? name | return none
     let body := (val.value.instantiateLevelParams val.levelParams us).beta e.getAppArgs
-    -- If the definition body contains sorry (indicates errors), create an error node instead of unfolding
     if body.hasSorry then
       let errorResult : AnalyzeResult := {
         kind := "effectBind"
@@ -101,7 +119,7 @@ where
       return ← createNode e lctx parentId errorResult
     let wasInUnfolding := state.inUnfolding
     modify fun s => { s with inUnfolding := true }
-    let result ← analyzeExpr body lctx parentId
+    let result ← analyzeExpr body lctx ppCtx nav parentId
     modify fun s => { s with inUnfolding := wasInUnfolding }
     return result
 
@@ -109,10 +127,10 @@ where
     match e with
     | .app _ _ =>
       if let some result := ← tryUnfold e lctx parentId then return some result
-      let fnId? ← analyzeExpr e.getAppFn lctx parentId
+      let fnId? ← analyzeExpr e.getAppFn lctx ppCtx nav parentId
       let mut firstArgId? : Option Nat := none
       for arg in e.getAppArgs do
-        if let some id := ← analyzeExpr arg lctx parentId then
+        if let some id := ← analyzeExpr arg lctx ppCtx nav parentId then
           if firstArgId?.isNone then firstArgId? := some id
       return firstArgId?.orElse (fun () => fnId?)
 
@@ -122,20 +140,20 @@ where
       let fvarId ← mkFreshFVarId
       let lctx' := lctx.mkLocalDecl fvarId name ty bi
       modify fun s => { s with depth := s.depth + 1 }
-      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' parentId
+      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' ppCtx nav parentId
       modify fun s => { s with depth := s.depth - 1 }
       return result
 
     | .letE name ty value body _ =>
-      let _ ← analyzeExpr value lctx parentId
+      let _ ← analyzeExpr value lctx ppCtx nav parentId
       let fvarId ← mkFreshFVarId
       let lctx' := lctx.mkLetDecl fvarId name ty value
       modify fun s => { s with depth := s.depth + 1 }
-      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' parentId
+      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' ppCtx nav parentId
       modify fun s => { s with depth := s.depth - 1 }
       return result
 
-    | .mdata _ inner => analyzeExpr inner lctx parentId
+    | .mdata _ inner => analyzeExpr inner lctx ppCtx nav parentId
     | _ => return none
 
 def buildChildrenMap (nodes : Array EffectNode) : Std.HashMap Nat (Array Nat) :=
@@ -213,9 +231,10 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Na
       else none
     { node with children := node.children ++ childIds }
 
-def analyze (e : Expr) (lctx : LocalContext)
-    (allPositions : Array (Expr × Nat × Option Nat) := #[]) : MetaM (Array EffectNode) := do
-  let (_, state) ← analyzeExpr e lctx |>.run { allPositions }
+def analyze (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
+    (nav : NavigationContext) (allPositions : Array (Expr × Nat × Option Nat) := #[])
+    : MetaM (Array EffectNode) := do
+  let (_, state) ← analyzeExpr e lctx ppCtx nav |>.run { allPositions }
   assignPositions state.nodes allPositions
 
 end LeanPrism.EffectFlow

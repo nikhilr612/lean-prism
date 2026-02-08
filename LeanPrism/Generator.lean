@@ -125,7 +125,7 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
                     blockName := name, blockKind := blockKind }
     return some (← GenericDag.buildProof r.steps position name blockKind diagnostics)
   | .effectFlow =>
-    LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap diagnostics
+    LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap ctx.fileUri diagnostics
   | .dataFlow =>
     LeanPrism.DataFlow.computeFunctionalDagPure tree position ctx diagnostics
 
