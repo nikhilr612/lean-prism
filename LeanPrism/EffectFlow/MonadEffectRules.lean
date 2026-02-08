@@ -62,7 +62,7 @@ def monadBindRule : EffectRule where
   run e _ := do
     let some (ma, f) := getLastTwoArgs e | return none
     return some { kind := "effectBind", displayExpr := some ma,
-                  children := #[(ma, "data_flow", some "expand"), (f, "continuation", some "then")] }
+                  children := #[⟨ma, "data_flow", some "expand"⟩, ⟨f, "continuation", some "then"⟩] }
 
 def throwRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.throw
@@ -79,7 +79,7 @@ def catchRule : EffectRule where
   run e _ := do
     let some (ma, handler) := getLastTwoArgs e | return none
     return some { kind := "effectCatch",
-                  children := #[(ma, "control_flow", some "try"), (handler, "error_propagation", some "catch")] }
+                  children := #[⟨ma, "control_flow", some "try"⟩, ⟨handler, "error_propagation", some "catch"⟩] }
 
 def pureRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.pure
@@ -97,8 +97,8 @@ def ifThenElseRule : EffectRule where
     let args := e.consumeMData.getAppArgs
     if h : args.size >= 3 then
       return some { kind := "effectBranch",
-                    children := #[(args[args.size - 2], "control_flow", some "then"),
-                                 (args[args.size - 1], "control_flow", some "else")] }
+                    children := #[⟨args[args.size - 2], "control_flow", some "then"⟩,
+                                 ⟨args[args.size - 1], "control_flow", some "else"⟩] }
     else return none
 
 initialize do

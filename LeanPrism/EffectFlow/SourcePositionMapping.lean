@@ -25,11 +25,10 @@ def findAncestorPosition (nodes : Array EffectNode) (idToIdx : Std.HashMap Nat N
       if h : idx < nodes.size then findAncestorPosition nodes idToIdx nodes[idx] fuel
       else none)
 
-def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Nat × Option Nat))
+def assignPositions (nodes : Array EffectNode) (allPositions : Array ExprPosition)
     : IO (Array EffectNode) := do
   if nodes.isEmpty then return nodes
 
-  let positions := allPositions
   let childrenMap := buildChildrenMap nodes
   let some rootIdx := nodes.findIdx? (·.parent.isNone) | return nodes
 
@@ -50,11 +49,11 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Na
       if let some name := node.displayExpr.getAppFn.constName? then
         let occIdx := occurrences.get? name |>.getD 0
         occurrences := occurrences.insert name (occIdx + 1)
-        let matching := positions.filter fun (e, off, _) =>
-          e.getAppFn.constName? == some name && !claimed.contains off
-        if let some (_, offset, endOffset) := matching[occIdx]? then
-          result := result.set! nodeIdx { node with position := some offset, endPosition := endOffset }
-          claimed := claimed.insert offset
+        let matching := allPositions.filter fun pos =>
+          pos.expr.getAppFn.constName? == some name && !claimed.contains pos.startOffset
+        if let some pos := matching[occIdx]? then
+          result := result.set! nodeIdx { node with position := some pos.startOffset, endPosition := pos.endOffset }
+          claimed := claimed.insert pos.startOffset
       for idx in childrenMap.get? result[nodeIdx]!.id |>.getD #[] do
         queue := queue.push idx
 
@@ -65,12 +64,13 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array (Expr × Na
     else { node with position := findAncestorPosition result idToIdx node }
 
   return result.map fun node =>
-    let childIds := childrenMap.get? node.id |>.getD #[] |>.filterMap fun idx =>
+    let childRefs := childrenMap.get? node.id |>.getD #[] |>.filterMap fun idx =>
       if idx < result.size then
         let childId := result[idx]!.id
-        if node.children.any (·.1 == childId) then none else some (childId, "dataFlow", none)
+        if node.children.any (·.childId == childId) then none
+        else some { childId, edgeKind := "dataFlow" : ChildRef }
       else none
-    { node with children := node.children ++ childIds }
+    { node with children := node.children ++ childRefs }
 
 def findCurrentNode (nodes : Array EffectNode) (position : Lsp.Position) (text : FileMap)
     : Option Nat :=

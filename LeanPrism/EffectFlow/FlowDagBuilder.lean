@@ -51,9 +51,9 @@ where
       depth := s.depth + 1
     }
 
-    let childInfos ← result.children.foldlM (init := #[]) fun acc (childExpr, edgeKind, edgeLabel) => do
-      match ← analyzeExpr childExpr lctx ppCtx nav (some nodeId) with
-      | some childId => pure (acc.push (childId, edgeKind, edgeLabel))
+    let childRefs ← result.children.foldlM (init := #[]) fun acc child => do
+      match ← analyzeExpr child.expr lctx ppCtx nav (some nodeId) with
+      | some childId => pure (acc.push { childId, edgeKind := child.edgeKind, edgeLabel := child.edgeLabel : ChildRef })
       | none => pure acc
 
     modify fun s => { s with depth := s.depth - 1 }
@@ -66,7 +66,7 @@ where
       bindings, kind := result.kind
       forward := result.forward
       backward := result.backward
-      children := childInfos, parent := parentId, depth := state.depth
+      children := childRefs, parent := parentId, depth := state.depth
       extraMetadata := result.extraMetadata
     }
     modify fun s => { s with nodes := s.nodes.push node }
@@ -124,7 +124,7 @@ where
     | _ => return none
 
 def analyze (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
-    (nav : NavigationContext) (allPositions : Array (Expr × Nat × Option Nat) := #[])
+    (nav : NavigationContext) (allPositions : Array ExprPosition := #[])
     : MetaM (Array EffectNode) := do
   let (_, state) ← analyzeExpr e lctx ppCtx nav |>.run { allPositions }
   assignPositions state.nodes allPositions
@@ -166,14 +166,14 @@ def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx 
     ("bindings", toJson diffedBindings)
   ]
   let extraMetadata := node.extraMetadata.map fun (k, v) => (k, Json.str v)
-  let edges := node.children.map fun (childId, edgeKind, edgeLabel) =>
-    let strength : Nat := match edgeKind with
+  let edges := node.children.map fun child =>
+    let strength : Nat := match child.edgeKind with
       | "data_flow" => 1
       | "continuation" => 3
       | "error_propagation" => 2
       | "control_flow" => 2
       | _ => 1
-    { target := childId, label := edgeLabel, kind := some edgeKind,
+    { target := child.childId, label := child.edgeLabel, kind := some child.edgeKind,
       strength := some strength, attributes := Json.mkObj [] : GraphEdge }
   let position := node.position.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
   let lspPos := position.getD ⟨0, 0⟩
@@ -195,7 +195,9 @@ def isEffectfulTree (infoTree : InfoTree) : Bool :=
 def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (text : FileMap)
     (fileUri : String := "") (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
   let rules ← registry.getRules
-  let (terms, allPositions) := collectTermsAndPositions infoTree
+  let (terms, rawPositions) := collectTermsAndPositions infoTree
+  let allPositions := rawPositions.map fun (e, start, endOff) =>
+    { expr := e, startOffset := start, endOffset := endOff : ExprPosition }
   let some term := findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·)
     | return none
 

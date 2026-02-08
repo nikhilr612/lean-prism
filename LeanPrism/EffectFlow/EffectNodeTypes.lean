@@ -10,9 +10,27 @@ namespace LeanPrism.EffectFlow
 
 export LeanPrism (matchConstHead)
 
+structure ChildExpr where
+  expr : Expr
+  edgeKind : String
+  edgeLabel : Option String := none
+  deriving Inhabited
+
+structure ChildRef where
+  childId : Nat
+  edgeKind : String
+  edgeLabel : Option String := none
+  deriving Inhabited
+
+structure ExprPosition where
+  expr : Expr
+  startOffset : Nat
+  endOffset : Option Nat := none
+  deriving Inhabited
+
 structure AnalyzeResult where
   kind : String
-  children : Array (Expr × String × Option String) := #[]
+  children : Array ChildExpr := #[]
   displayExpr : Option Expr := none
   forward : Option String := none
   backward : Option String := none
@@ -49,7 +67,7 @@ structure EffectNode where
   backward : Option String := none
   position : Option Nat := none
   endPosition : Option Nat := none
-  children : Array (Nat × String × Option String) := #[]
+  children : Array ChildRef := #[]
   parent : Option Nat := none
   depth : Nat := 0
   extraMetadata : List (String × String) := []
@@ -60,7 +78,7 @@ structure TraverseState where
   nextId : Nat := 0
   depth : Nat := 0
   maxDepth : Nat := 100
-  allPositions : Array (Expr × Nat × Option Nat) := #[]
+  allPositions : Array ExprPosition := #[]
   deriving Inhabited
 
 abbrev TraverseM := StateT TraverseState MetaM
