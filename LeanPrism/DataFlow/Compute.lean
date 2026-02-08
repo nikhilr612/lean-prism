@@ -199,7 +199,7 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
 
 def extractInitialContext (bindings : List ParsedBinding) : Array LocalBinding :=
   (bindings.filterMap fun b =>
-    if b.binding.bindingKind == .funParam && !b.binding.name.isEmpty && !b.binding.name.any (· == '✝')
+    if b.binding.bindingKind == .funParam && b.binding.name.isDisplayableName
     then some b.binding else none).toArray
 
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)

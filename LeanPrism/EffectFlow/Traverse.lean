@@ -1,4 +1,5 @@
 import Lean
+import Lean.Util.Sorry
 import Std.Data.HashMap
 import LeanPrism.EffectFlow.Types
 import LeanPrism.EffectFlow.MonadPatterns
@@ -42,20 +43,6 @@ def getHeadConstName (e : Expr) : Option Name :=
   | .const n _ => some n
   | _ => none
 
-/-- Check if an expression contains `sorry` (indicates an error in the definition).
-    Used to skip unfolding definitions that have errors. -/
-partial def exprContainsSorry (e : Expr) (fuel : Nat := 100) : Bool :=
-  if fuel == 0 then false
-  else match e with
-  | .const n _ => n == ``sorryAx
-  | .app f a => exprContainsSorry f (fuel - 1) || exprContainsSorry a (fuel - 1)
-  | .lam _ ty body _ => exprContainsSorry ty (fuel - 1) || exprContainsSorry body (fuel - 1)
-  | .forallE _ ty body _ => exprContainsSorry ty (fuel - 1) || exprContainsSorry body (fuel - 1)
-  | .letE _ ty val body _ =>
-    exprContainsSorry ty (fuel - 1) || exprContainsSorry val (fuel - 1) || exprContainsSorry body (fuel - 1)
-  | .mdata _ inner => exprContainsSorry inner (fuel - 1)
-  | .proj _ _ inner => exprContainsSorry inner (fuel - 1)
-  | _ => false
 
 partial def analyzeExpr (e : Expr) (lctx : LocalContext) (parentId : Option Nat := none)
     : TraverseM (Option Nat) := do
@@ -104,7 +91,7 @@ where
     let some (.defnInfo val) := (← getEnv).find? name | return none
     let body := (val.value.instantiateLevelParams val.levelParams us).beta e.getAppArgs
     -- If the definition body contains sorry (indicates errors), create an error node instead of unfolding
-    if exprContainsSorry body then
+    if body.hasSorry then
       let errorResult : AnalyzeResult := {
         kind := "effectBind"
         displayExpr := some e

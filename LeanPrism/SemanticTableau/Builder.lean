@@ -16,26 +16,17 @@ open scoped LeanPrism
 /-- Array of (range, diagnostic info) pairs from diagnosticsRef or MessageLog. -/
 abbrev DiagnosticsArray := Array (Lsp.Range × LeanPrism.DiagnosticInfo)
 
-/-- Check if position A is >= position B (line then character). -/
-def positionGe (a b : Lsp.Position) : Bool :=
-  a.line > b.line || (a.line == b.line && a.character >= b.character)
-
-/-- Check if position A is < position B (line then character). -/
-def positionLt (a b : Lsp.Position) : Bool :=
-  a.line < b.line || (a.line == b.line && a.character < b.character)
-
 /-- Check if any error diagnostic overlaps with a source range. -/
 def rangeHasErrorDiagnostics (diagnostics : DiagnosticsArray) (range : SourceRange) : Bool :=
   diagnostics.any fun (diagRange, info) =>
     info.severity == .error &&
-    positionGe diagRange.start range.start && positionLt diagRange.start range.stop
+    diagRange.start >= range.start && diagRange.start < range.stop
 
 /-- Extract diagnostics that overlap with a given source range. -/
 def extractDiagnosticsForRange (diagnostics : DiagnosticsArray) (range : SourceRange)
     : Array LeanPrism.DiagnosticInfo :=
   diagnostics.filterMap fun (diagRange, info) =>
-    -- Check if diagnostic start is within node's source range [start, stop)
-    if positionGe diagRange.start range.start && positionLt diagRange.start range.stop then
+    if diagRange.start >= range.start && diagRange.start < range.stop then
       some info
     else
       none
@@ -136,9 +127,9 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
   let nodes : Array GraphNode ← stepsArray.mapIdxM fun idx step => do
     let goalBefore := step.goalBefore.obligation
     let goalAfter := step.goalAfter.map (·.obligation)
-    let hypsBefore := (step.goalBefore.hypotheses.filter (·.name != "")).toArray
+    let hypsBefore := (step.goalBefore.hypotheses.filter (·.name.isDisplayableName)).toArray
     let hypsAfter := match step.goalAfter with
-      | some g => (g.hypotheses.filter (·.name != "")).toArray
+      | some g => (g.hypotheses.filter (·.name.isDisplayableName)).toArray
       | none => hypsBefore
 
     let hypIdsBefore : Std.HashSet String := Std.HashSet.ofArray (hypsBefore.map (·.id))

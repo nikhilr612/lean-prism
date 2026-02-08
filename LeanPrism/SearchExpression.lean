@@ -66,16 +66,8 @@ def collectTermsAndPositions (infoTree : InfoTree)
 
 /-- Check if an expression recursively contains any hash from the given set.
     Used to determine expression containment hierarchy. -/
-private partial def exprContainsHash (e : Expr) (hashes : Std.HashSet UInt64) (depth : Nat) : Bool :=
-  if depth == 0 then false
-  else if hashes.contains e.hash then true
-  else match e with
-    | .app f a => exprContainsHash f hashes (depth - 1) || exprContainsHash a hashes (depth - 1)
-    | .lam _ _ body _ => exprContainsHash body hashes (depth - 1)
-    | .forallE _ _ body _ => exprContainsHash body hashes (depth - 1)
-    | .letE _ _ v body _ => exprContainsHash v hashes (depth - 1) || exprContainsHash body hashes (depth - 1)
-    | .mdata _ e => exprContainsHash e hashes (depth - 1)
-    | _ => false
+private def exprContainsHash (e : Expr) (hashes : Std.HashSet UInt64) : Bool :=
+  (e.find? fun sub => hashes.contains sub.hash).isSome
 
 /-- Select the outermost term using expression containment.
     The outermost term is the one that contains other matching terms but isn't contained by any.
@@ -89,7 +81,7 @@ private def selectOutermost (candidates : Array CollectedTerm) : Option Collecte
       let containsCount := candidates.foldl (init := 0) fun count other =>
         if other.termInfo.expr.hash != term.termInfo.expr.hash &&
            let singleHash : Std.HashSet UInt64 := Std.HashSet.ofArray #[other.termInfo.expr.hash]
-           exprContainsHash term.termInfo.expr singleHash 30
+           exprContainsHash term.termInfo.expr singleHash
         then count + 1 else count
       (term, containsCount)
 

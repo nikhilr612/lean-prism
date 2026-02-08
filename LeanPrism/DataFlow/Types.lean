@@ -1,4 +1,5 @@
 import Lean
+import Lean.Util.Sorry
 import LeanPrism.Protocol
 import LeanPrism.Graph
 import LeanPrism.NameUtils
@@ -85,17 +86,7 @@ def getDefaultChildren (e : Expr) : Array Expr :=
   | .proj _ _ struct => #[struct]
   | _ => #[]
 
-partial def hasSorry : Expr → Bool
-  | .const ``sorryAx _ => true
-  | .app fn arg => hasSorry fn || hasSorry arg
-  | .lam _ ty body _ => hasSorry ty || hasSorry body
-  | .forallE _ ty body _ => hasSorry ty || hasSorry body
-  | .letE _ ty val body _ => hasSorry ty || hasSorry val || hasSorry body
-  | .mdata _ inner => hasSorry inner
-  | .proj _ _ struct => hasSorry struct
-  | _ => false
-
-def isCompleteExpr (e : Expr) : Bool := !hasSorry e
+def isCompleteExpr (e : Expr) : Bool := !e.hasSorry
 
 def bindingKindOf (decl : LocalDecl) : BindingKind :=
   match decl.binderInfo with
@@ -111,7 +102,7 @@ def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
   pure {
     fvarId := decl.fvarId
     binding := {
-      name := decl.userName.toString.filterName
+      name := Name.toDisplayString decl.userName
       type := .plain typeStr
       value := valueStr.map .plain
       id := decl.fvarId.name.toString
@@ -125,11 +116,7 @@ def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
 def formatBindings (ppCtx : PPContext) (lctx : LocalContext)
     (nav : SearchExpression.NavigationContext) : IO (List ParsedBinding) :=
   lctx.foldrM (init := []) fun decl acc => do
-    if decl.isAuxDecl || decl.isImplementationDetail then return acc
-    -- Filter out inaccessible names (containing ✝) - these are internal match scrutinees
-    if decl.userName.toString.any (· == '✝') then return acc
-    -- Filter out names that become empty after filterName
-    if decl.userName.toString.filterName.isEmpty then return acc
+    if !LocalDecl.isDisplayable decl then return acc
     return (← formatBinding ppCtx decl nav) :: acc
 
 def bindingsToJson (bindings : Array LocalBinding) : Json :=

@@ -83,8 +83,7 @@ def findUsedHypotheses (goalId : MVarId) (goalDecl : MetavarDecl) (mctxAfter : M
   let some expr := mctxAfter.eAssignment.find? goalId | return []
   let fullExpr ← instantiateExprMVars expr
   let fvarIds := (collectFVars {} fullExpr).fvarIds
-  let names := (fvarIds.filterMap goalDecl.lctx.find?).map (·.userName.toString.filterName)
-  return names.filter (!·.isEmpty) |>.toList
+  return (fvarIds.filterMap goalDecl.lctx.find?).filterMap (Name.toDisplayStringOpt ·.userName) |>.toList
 
 def findAssignedMVars (goalId : MVarId) (mctxAfter : MetavarContext) : MetaM (List MVarId) := do
   let some expr := mctxAfter.eAssignment.find? goalId | return []
@@ -108,7 +107,7 @@ def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (nav : Navigation
     | some pos => some { definition := some { uri := nav.fileUri, position := pos } }
     | none => none
   return {
-    name := hypDecl.userName.toString.filterName
+    name := Name.toDisplayString hypDecl.userName
     type := LeanPrism.RichText.plain typeStr
     value := valueStr.map LeanPrism.RichText.plain
     id := hypDecl.fvarId.name.toString
