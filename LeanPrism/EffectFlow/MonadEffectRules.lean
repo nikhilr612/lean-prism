@@ -1,5 +1,5 @@
 import Lean
-import LeanPrism.EffectFlow.Types
+import LeanPrism.EffectFlow.EffectNodeTypes
 import LeanPrism.NameUtils
 
 open Lean Meta
@@ -16,18 +16,22 @@ def isCatch (e : Expr) : Bool := matchConstHead e [``tryCatch, ``MonadExcept.try
 def isPure (e : Expr) : Bool := matchConstHead e [``Pure.pure, ``Except.ok] [".pure"]
 def isIfThenElse (e : Expr) : Bool := matchConstHead e [``ite, ``dite, ``cond] [".ite", ".dite"]
 
+def isMonadicExpr (e : Expr) : Bool :=
+  isMonadBind e || isStateGet e || isStatePut e || isStateModify e || isThrow e || isCatch e
+
 def stateGetRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.stateGet
   priority := 100
   appliesTo := isStateGet
-  run _ _ := return some { kind := "stateRead", stateEffect := .read, forward := "s", backward := "" }
+  run _ _ := return some { kind := "stateRead", forward := some "s" }
 
-def ppLastArg (e : Expr) (lctx : LocalContext) : MetaM String := do
-  let args := (unwrapMdata e).getAppArgs
-  if args.size > 0 then
+def ppLastArg (e : Expr) (lctx : LocalContext) : MetaM (Option String) := do
+  let args := e.consumeMData.getAppArgs
+  match args.back? with
+  | some last =>
     withLCtx lctx (← getLocalInstances) do
-      return toString (← Meta.ppExpr args[args.size - 1]!)
-  else return ""
+      return some (toString (← Meta.ppExpr last))
+  | none => return none
 
 def statePutRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.statePut
@@ -35,7 +39,7 @@ def statePutRule : EffectRule where
   appliesTo := isStatePut
   run e lctx := do
     let valueStr ← ppLastArg e lctx
-    return some { kind := "stateWrite", stateEffect := .write, forward := "()", backward := valueStr }
+    return some { kind := "stateWrite", forward := some "()", backward := valueStr }
 
 def stateModifyRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.stateModify
@@ -43,11 +47,13 @@ def stateModifyRule : EffectRule where
   appliesTo := isStateModify
   run e lctx := do
     let fStr ← ppLastArg e lctx
-    return some { kind := "stateModify", stateEffect := .modify, forward := "()", backward := fStr }
+    return some { kind := "stateModify", forward := some "()", backward := fStr }
 
 def getLastTwoArgs (e : Expr) : Option (Expr × Expr) :=
-  let args := (unwrapMdata e).getAppArgs
-  if args.size >= 2 then some (args[args.size - 2]!, args[args.size - 1]!) else none
+  let args := e.consumeMData.getAppArgs
+  if h : args.size >= 2 then
+    some (args[args.size - 2], args[args.size - 1])
+  else none
 
 def monadBindRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.bind
@@ -55,7 +61,7 @@ def monadBindRule : EffectRule where
   appliesTo := isMonadBind
   run e _ := do
     let some (ma, f) := getLastTwoArgs e | return none
-    return some { kind := "effectBind", stateEffect := .none, displayExpr := some ma,
+    return some { kind := "effectBind", displayExpr := some ma,
                   children := #[(ma, "data_flow", some "expand"), (f, "continuation", some "then")] }
 
 def throwRule : EffectRule where
@@ -64,7 +70,7 @@ def throwRule : EffectRule where
   appliesTo := isThrow
   run e lctx := do
     let errStr ← ppLastArg e lctx
-    return some { kind := "effectThrow", stateEffect := .error, forward := errStr, backward := "" }
+    return some { kind := "effectThrow", forward := errStr }
 
 def catchRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.catch
@@ -72,7 +78,7 @@ def catchRule : EffectRule where
   appliesTo := isCatch
   run e _ := do
     let some (ma, handler) := getLastTwoArgs e | return none
-    return some { kind := "effectCatch", stateEffect := .none,
+    return some { kind := "effectCatch",
                   children := #[(ma, "control_flow", some "try"), (handler, "error_propagation", some "catch")] }
 
 def pureRule : EffectRule where
@@ -81,18 +87,19 @@ def pureRule : EffectRule where
   appliesTo := isPure
   run e lctx := do
     let valueStr ← ppLastArg e lctx
-    return some { kind := "effectReturn", stateEffect := .none, forward := valueStr, backward := "" }
+    return some { kind := "effectReturn", forward := valueStr }
 
 def ifThenElseRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.ifThenElse
   priority := 95
   appliesTo := isIfThenElse
   run e _ := do
-    let args := (unwrapMdata e).getAppArgs
-    if args.size < 3 then return none
-    return some { kind := "effectBranch", stateEffect := .none,
-                  children := #[(args[args.size - 2]!, "control_flow", some "then"),
-                               (args[args.size - 1]!, "control_flow", some "else")] }
+    let args := e.consumeMData.getAppArgs
+    if h : args.size >= 3 then
+      return some { kind := "effectBranch",
+                    children := #[(args[args.size - 2], "control_flow", some "then"),
+                                 (args[args.size - 1], "control_flow", some "else")] }
+    else return none
 
 initialize do
   for rule in #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, ifThenElseRule, throwRule, catchRule, pureRule] do

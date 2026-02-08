@@ -4,7 +4,7 @@ import LeanPrism.Elaboration
 import LeanPrism.DataFlow.Compute
 import LeanPrism.DataFlow.Types
 import LeanPrism.DataFlow.TermPatterns
-import LeanPrism.EffectFlow.Compute
+import LeanPrism.EffectFlow.FlowDagBuilder
 import LeanPrism.SemanticTableau.InfoTreeParser
 import LeanPrism.SemanticTableau.Builder
 import LeanPrism.NameUtils

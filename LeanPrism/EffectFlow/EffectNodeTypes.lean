@@ -4,33 +4,18 @@ import LeanPrism.Graph
 import LeanPrism.Rule
 
 open Lean
+open LeanPrism (LocalBinding)
 
 namespace LeanPrism.EffectFlow
 
-export LeanPrism (unwrapMdata matchConstHead)
-
-inductive StateEffect where
-  | none
-  | read
-  | write
-  | modify
-  | error
-  deriving Inhabited, BEq
-
-def StateEffect.toString : StateEffect → String
-  | .none => "none"
-  | .read => "read"
-  | .write => "write"
-  | .modify => "modify"
-  | .error => "error"
+export LeanPrism (matchConstHead)
 
 structure AnalyzeResult where
   kind : String
   children : Array (Expr × String × Option String) := #[]
   displayExpr : Option Expr := none
-  stateEffect : StateEffect := .none
-  forward : String := ""
-  backward : String := ""
+  forward : Option String := none
+  backward : Option String := none
   extraMetadata : List (String × String) := []
   deriving Inhabited
 
@@ -42,9 +27,6 @@ initialize registry : LeanPrism.RuleRegistry AnalyzeResult ← do
 
 def registerRule (rule : EffectRule) : IO Unit := registry.register rule
 
-def mkEffectMetadata (forward backward : String) : Json :=
-  Json.mkObj [("forward", forward), ("backward", backward)]
-
 def getMetadataStr (metadata : Option Json) (key : String) : Option String :=
   metadata.bind fun j => j.getObjValAs? String key |>.toOption
 
@@ -55,5 +37,32 @@ def addToMetadata (metadata : Option Json) (key : String) (value : String) : Jso
     match j with
     | .obj kvs => .obj (kvs.insert key (.str value))
     | _ => Json.mkObj [(key, value)]
+
+structure EffectNode where
+  id : Nat
+  expr : Expr
+  displayExpr : Expr
+  lctx : LocalContext
+  bindings : Array LocalBinding := #[]
+  kind : String
+  forward : Option String := none
+  backward : Option String := none
+  position : Option Nat := none
+  endPosition : Option Nat := none
+  children : Array (Nat × String × Option String) := #[]
+  parent : Option Nat := none
+  depth : Nat := 0
+  extraMetadata : List (String × String) := []
+  deriving Inhabited
+
+structure TraverseState where
+  nodes : Array EffectNode := #[]
+  nextId : Nat := 0
+  depth : Nat := 0
+  maxDepth : Nat := 100
+  allPositions : Array (Expr × Nat × Option Nat) := #[]
+  deriving Inhabited
+
+abbrev TraverseM := StateT TraverseState MetaM
 
 end LeanPrism.EffectFlow

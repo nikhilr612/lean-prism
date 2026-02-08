@@ -70,12 +70,6 @@ structure PrettyPrintedNode where
   displayExpr : Expr  -- for position matching
   deriving Inhabited
 
-/-- Get the head constant name of an expression (for position matching). -/
-def getHeadConstName (e : Expr) : Option Name :=
-  match e.getAppFn with
-  | .const n _ => some n
-  | _ => none
-
 def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : TraversedNode)
     (nav : SearchExpression.NavigationContext) : IO PrettyPrintedNode := do
   let (content, expectedType, nodeBindings) ← term.ctx.runMetaM baseLctx do
@@ -144,11 +138,11 @@ def assignPositions (nodes : Array PrettyPrintedNode) (allPositions : Array (Exp
 
         if nodeIdx < result.size then
           let node := result[nodeIdx]!
-          if let some name := getHeadConstName node.displayExpr then
+          if let some name := node.displayExpr.getAppFn.constName? then
             let occIdx := occurrences.get? name |>.getD 0
             occurrences := occurrences.insert name (occIdx + 1)
             let matching := allPositions.filter fun (e, off, _) =>
-              getHeadConstName e == some name && !claimed.contains off
+              e.getAppFn.constName? == some name && !claimed.contains off
             if let some (_, offset, endOffset) := matching[occIdx]? then
               result := result.set! nodeIdx { node with position := some offset, endPosition := endOffset }
               claimed := claimed.insert offset

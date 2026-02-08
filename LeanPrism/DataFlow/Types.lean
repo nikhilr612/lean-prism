@@ -11,8 +11,6 @@ open LeanPrism.SearchExpression (ppExprStr)
 
 namespace LeanPrism.DataFlow
 
-export LeanPrism (unwrapMdata)
-
 inductive NodeKind where
   | binding (name : Name)
   | lambda (name : Name)

@@ -1,0 +1,229 @@
+import Lean
+import Lean.Util.Sorry
+import Lean.Meta.Basic
+import LeanPrism.Protocol
+import LeanPrism.SearchExpression
+import LeanPrism.NameUtils
+import LeanPrism.EffectFlow.EffectNodeTypes
+import LeanPrism.EffectFlow.MonadEffectRules
+import LeanPrism.EffectFlow.SourcePositionMapping
+import LeanPrism.SemanticTableau.Builder
+import LeanPrism.SemanticTableau.DiffComputation
+
+open Lean Meta Elab Server
+open LeanPrism (getBlockName getBlockKind)
+open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr buildBinderCache NavigationContext formatLocalBinding)
+open LeanPrism.EffectFlow
+open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange diffRichText)
+open LeanPrism.SemanticTableau.InfoTreeParser (SourceRange)
+
+namespace LeanPrism.EffectFlow
+
+def formatBindingsForNode (lctx : LocalContext) (ppCtx : PPContext)
+    (nav : NavigationContext) : IO (Array LocalBinding) :=
+  lctx.foldrM (init := #[]) fun decl acc => do
+    if LocalDecl.isDisplayable decl then
+      return #[← formatLocalBinding ppCtx decl nav] ++ acc
+    else return acc
+
+partial def analyzeExpr (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
+    (nav : NavigationContext) (parentId : Option Nat := none)
+    : TraverseM (Option Nat) := do
+  let state ← get
+  if state.depth >= state.maxDepth then return none
+
+  match ← registry.findRule e with
+  | some rule =>
+    match ← rule.run e lctx with
+    | some result => createNode e lctx parentId result
+    | none => defaultRecurse e lctx parentId
+  | none => defaultRecurse e lctx parentId
+
+where
+  createNode (e : Expr) (lctx : LocalContext) (parentId : Option Nat) (result : AnalyzeResult)
+      : TraverseM (Option Nat) := do
+    let state ← get
+    let nodeId := state.nextId
+    let displayExpr := result.displayExpr.getD e
+
+    modify fun s => { s with
+      nextId := s.nextId + 1
+      depth := s.depth + 1
+    }
+
+    let childInfos ← result.children.foldlM (init := #[]) fun acc (childExpr, edgeKind, edgeLabel) => do
+      match ← analyzeExpr childExpr lctx ppCtx nav (some nodeId) with
+      | some childId => pure (acc.push (childId, edgeKind, edgeLabel))
+      | none => pure acc
+
+    modify fun s => { s with depth := s.depth - 1 }
+
+    let nodePpCtx := { ppCtx with lctx }
+    let bindings ← formatBindingsForNode lctx nodePpCtx nav
+
+    let node : EffectNode := {
+      id := nodeId, expr := e, displayExpr, lctx
+      bindings, kind := result.kind
+      forward := result.forward
+      backward := result.backward
+      children := childInfos, parent := parentId, depth := state.depth
+      extraMetadata := result.extraMetadata
+    }
+    modify fun s => { s with nodes := s.nodes.push node }
+    return some nodeId
+
+  tryUnfold (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
+    let state ← get
+    if state.depth > 1 then return none
+
+    let some (name, us) := e.getAppFn.constName?.map (·, e.getAppFn.constLevels!) | return none
+    if name.isAnonymous || name.isNum || name.hasMacroScopes then return none
+
+    let some (.defnInfo val) := (← getEnv).find? name | return none
+    let body := (val.value.instantiateLevelParams val.levelParams us).beta e.getAppArgs
+    if body.hasSorry then
+      let errorResult : AnalyzeResult := {
+        kind := "effectBind"
+        displayExpr := some e
+        extraMetadata := [("hasDefinitionError", "true")]
+      }
+      return ← createNode e lctx parentId errorResult
+    analyzeExpr body lctx ppCtx nav parentId
+
+  defaultRecurse (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
+    match e with
+    | .app _ _ =>
+      if let some result := ← tryUnfold e lctx parentId then return some result
+      let fnId? ← analyzeExpr e.getAppFn lctx ppCtx nav parentId
+      let mut firstArgId? : Option Nat := none
+      for arg in e.getAppArgs do
+        if let some id := ← analyzeExpr arg lctx ppCtx nav parentId then
+          if firstArgId?.isNone then firstArgId? := some id
+      return firstArgId?.orElse (fun () => fnId?)
+
+    | .const .. => tryUnfold e lctx parentId
+
+    | .lam name ty body bi =>
+      let fvarId ← mkFreshFVarId
+      let lctx' := lctx.mkLocalDecl fvarId name ty bi
+      modify fun s => { s with depth := s.depth + 1 }
+      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' ppCtx nav parentId
+      modify fun s => { s with depth := s.depth - 1 }
+      return result
+
+    | .letE name ty value body _ =>
+      let _ ← analyzeExpr value lctx ppCtx nav parentId
+      let fvarId ← mkFreshFVarId
+      let lctx' := lctx.mkLetDecl fvarId name ty value
+      modify fun s => { s with depth := s.depth + 1 }
+      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' ppCtx nav parentId
+      modify fun s => { s with depth := s.depth - 1 }
+      return result
+
+    | .mdata _ inner => analyzeExpr inner lctx ppCtx nav parentId
+    | _ => return none
+
+def analyze (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
+    (nav : NavigationContext) (allPositions : Array (Expr × Nat × Option Nat) := #[])
+    : MetaM (Array EffectNode) := do
+  let (_, state) ← analyzeExpr e lctx ppCtx nav |>.run { allPositions }
+  assignPositions state.nodes allPositions
+
+def diffBindingsByKey (parent child : Array LocalBinding) : Array LocalBinding :=
+  let parentByName := parent.foldl (init := ({} : Std.HashMap String LocalBinding)) fun m b =>
+    m.insert b.name b
+  let childNames := Std.HashSet.ofArray (child.map (·.name))
+  let updated := child.map fun b =>
+    match parentByName.get? b.name with
+    | some pb => { b with type := diffRichText pb.type b.type }
+    | none => { b with type := b.type.withDiff .added }
+  let removed := parent.filterMap fun b =>
+    if childNames.contains b.name then none
+    else some { b with type := b.type.withDiff .removed }
+  updated ++ removed
+
+def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx : PPContext)
+    (text : FileMap) (diagnostics : DiagnosticsArray := #[]) : IO GraphNode := do
+  let nodePpCtx := { ppCtx with lctx := node.lctx }
+  let exprStr ← match node.position, node.endPosition with
+    | some startOff, some endOff =>
+      let sourceText := String.Pos.Raw.extract text.source ⟨startOff⟩ ⟨endOff⟩
+      if sourceText.trimAscii.isEmpty then
+        ppExprStr nodePpCtx node.displayExpr
+      else
+        pure sourceText.trimAscii.toString
+    | _, _ =>
+      ppExprStr nodePpCtx node.displayExpr
+
+  let parentBindings := node.parent.bind (fun pid => nodes.find? (·.id == pid))
+    |>.map (·.bindings) |>.getD #[]
+  let diffedBindings := diffBindingsByKey parentBindings node.bindings
+
+  let baseMetadata : List (String × Json) :=
+    (node.forward.map fun s => ("forward", Json.str s)).toList ++
+    (node.backward.map fun s => ("backward", Json.str s)).toList
+  let bindingMetadata : List (String × Json) := [
+    ("bindings", toJson diffedBindings)
+  ]
+  let extraMetadata := node.extraMetadata.map fun (k, v) => (k, Json.str v)
+  let edges := node.children.map fun (childId, edgeKind, edgeLabel) =>
+    let strength : Nat := match edgeKind with
+      | "data_flow" => 1
+      | "continuation" => 3
+      | "error_propagation" => 2
+      | "control_flow" => 2
+      | _ => 1
+    { target := childId, label := edgeLabel, kind := some edgeKind,
+      strength := some strength, attributes := Json.mkObj [] : GraphEdge }
+  let position := node.position.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
+  let lspPos := position.getD ⟨0, 0⟩
+  let nodeRange : SourceRange := { start := lspPos, stop := lspPos }
+  let mut nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
+  if node.extraMetadata.any (·.1 == "hasDefinitionError") then
+    nodeDiagnostics := nodeDiagnostics.push {
+      severity := .error
+      message := "Definition contains errors"
+    }
+  return { id := node.id, content := .plain exprStr, kind := node.kind,
+           position := lspPos, edges, parent := node.parent, depth := node.depth,
+           metadata := Json.mkObj (baseMetadata ++ bindingMetadata ++ extraMetadata),
+           diagnostics := nodeDiagnostics }
+
+def isEffectfulTree (infoTree : InfoTree) : Bool :=
+  (collectTerms infoTree).any fun t => isMonadicExpr t.termInfo.expr
+
+def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (text : FileMap)
+    (fileUri : String := "") (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
+  let rules ← registry.getRules
+  let (terms, allPositions) := collectTermsAndPositions infoTree
+  let some term := findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·)
+    | return none
+
+  let binderCache := buildBinderCache infoTree text
+  let nav : NavigationContext := { binderCache, fileUri }
+
+  let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
+  let ppCtx := term.ctx.toPPContext lctx
+  let (nodes, definitionType) ← term.ctx.runMetaM lctx do
+    let nodes ← analyze term.termInfo.expr lctx ppCtx nav allPositions
+    let ty ← Meta.inferType term.termInfo.expr
+    let tyStr ← ppExprStr ppCtx ty
+    return (nodes, some (RichText.plain tyStr))
+
+  if nodes.isEmpty then return none
+
+  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode nodes node ppCtx text diagnostics
+  return some {
+    displayStyle := .effectflow
+    blockName := getBlockName infoTree
+    blockKind := getBlockKind infoTree
+    blockOutput := definitionType
+    blockInput := ← extractFunctionParams ppCtx lctx nav
+    nodes := graphNodes
+    rootNodeId := (nodes.find? fun n => n.parent.isNone).map (·.id)
+    currentNodeId := findCurrentNode nodes position text
+    orphans := #[]
+    metadata := Json.mkObj []
+  }
+
+end LeanPrism.EffectFlow

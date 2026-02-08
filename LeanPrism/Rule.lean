@@ -39,14 +39,9 @@ def register (reg : RuleRegistry R) (rule : Rule R) : IO Unit :=
 
 end RuleRegistry
 
-def unwrapMdata : Expr → Expr
-  | .mdata _ inner => unwrapMdata inner
-  | e => e
-
 /-- Match expression head constant against names or suffixes. -/
 def matchConstHead (e : Expr) (names : List Name) (suffixes : List String := []) : Bool :=
-  let e := unwrapMdata e
-  match e.getAppFn with
+  match e.consumeMData.getAppFn with
   | .const name _ =>
     let nameStr := name.toString
     names.any (· == name) || suffixes.any (nameStr.endsWith ·)
@@ -54,7 +49,6 @@ def matchConstHead (e : Expr) (names : List Name) (suffixes : List String := [])
 
 /-- Check if any rule applies (pure version for filtering). -/
 def anyRuleApplies (rules : Array (Rule R)) (e : Expr) : Bool :=
-  let e := unwrapMdata e
-  rules.any fun r => r.appliesTo e
+  rules.any fun r => r.appliesTo e.consumeMData
 
 end LeanPrism

@@ -3,17 +3,16 @@ import LeanPrism.DataFlow.Types
 import LeanPrism.NameUtils
 
 open Lean Meta
-open LeanPrism.DataFlow (unwrapMdata)
 
 namespace LeanPrism.DataFlow.TermPatterns
 
 def isIfThenElse (e : Expr) : Bool :=
-  match (unwrapMdata e).getAppFn with
+  match (Expr.consumeMData e).getAppFn with
   | .const name _ => name == ``ite || name == ``dite
   | _ => false
 
 def getIfThenElseBranches (e : Expr) : Option (Expr × Expr × Expr) :=
-  let e := unwrapMdata e
+  let e := Expr.consumeMData e
   let args := e.getAppArgs
   match e.getAppFn with
   | .const name _ =>
@@ -23,43 +22,43 @@ def getIfThenElseBranches (e : Expr) : Option (Expr × Expr × Expr) :=
   | _ => none
 
 def isMatchExpr (e : Expr) : Bool :=
-  match (unwrapMdata e).getAppFn with
+  match (Expr.consumeMData e).getAppFn with
   | .const (.str _ s) _ => s == "casesOn" || s == "recOn" || s.startsWith "match_"
   | _ => false
 
 def isElaborationLambda : Expr → Bool
-  | .lam name _ body _ => name.toString.isSyntheticParamName && isMatchExpr (unwrapMdata body)
+  | .lam name _ body _ => name.toString.isSyntheticParamName && isMatchExpr (Expr.consumeMData body)
   | _ => false
 
 partial def isNestedElaborationLambda : Expr → Bool
   | .lam name _ body _ =>
-    let body' := unwrapMdata body
+    let body' := Expr.consumeMData body
     name.toString.isSyntheticParamName && (isMatchExpr body' || isNestedElaborationLambda body')
   | _ => false
 
 partial def unwrapElaborationLambdas : Expr → Array EnclosingBinder → Expr × Array EnclosingBinder
   | .lam name ty body _, binders =>
-    let body' := unwrapMdata body
+    let body' := Expr.consumeMData body
     if name.toString.isSyntheticParamName && (isMatchExpr body' || isNestedElaborationLambda body')
     then unwrapElaborationLambdas body' (binders.push { name, type := ty })
     else (Expr.lam name ty body .default, binders)
   | e, binders => (e, binders)
 
 def getMatchScrutinee (e : Expr) : Option Expr :=
-  let args := (unwrapMdata e).getAppArgs
+  let args := (Expr.consumeMData e).getAppArgs
   if args.size >= 2 then some args[1]! else none
 
 def getMatchArms (e : Expr) : Array Expr :=
-  let args := (unwrapMdata e).getAppArgs
+  let args := (Expr.consumeMData e).getAppArgs
   if args.size > 2 then args.extract 2 args.size else #[]
 
 def isConjunction (e : Expr) : Bool :=
-  match (unwrapMdata e).getAppFn with
+  match (Expr.consumeMData e).getAppFn with
   | .const name _ => name == ``And || name == ``Bool.and || name == ``and
   | _ => false
 
 def getConjunctionParts (e : Expr) : Option (Expr × Expr) :=
-  let e := unwrapMdata e
+  let e := Expr.consumeMData e
   let args := e.getAppArgs
   match e.getAppFn with
   | .const name _ =>
@@ -74,7 +73,7 @@ partial def flattenConjunction (e : Expr) : List Expr :=
   | none => [e]
 
 def extractBoolCondition (cond : Expr) : Expr :=
-  let cond := unwrapMdata cond
+  let cond := Expr.consumeMData cond
   let args := cond.getAppArgs
   match cond.getAppFn with
   | .const name _ => if name == ``Eq && args.size >= 2 then args[1]! else cond
