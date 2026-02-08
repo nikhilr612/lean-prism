@@ -31,14 +31,12 @@ structure TraversedNode where
   binders : Array EnclosingBinder
   lctx : LocalContext  -- per-node local context
 
-abbrev TraversalResult := List TraversedNode
-
 private def toAbsoluteParent (node : RuleNode) (baseOffset : Nat) (inheritedParent : Option Nat) : Option Nat :=
   node.parentIndex.map (· + baseOffset) |>.orElse fun _ => inheritedParent
 
 partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOffset : Nat)
     (inheritedParent : Option Nat := none) (binders : Array EnclosingBinder := #[])
-    : MetaM TraversalResult := do
+    : MetaM (List TraversedNode) := do
   if depth >= maxTraverseDepth then return []
   let some rule ← registry.findRule e | return []
   let some result ← rule.run e lctx | return []
@@ -68,7 +66,7 @@ structure PrettyPrintedNode where
   edgeStrength : Nat
   expectedType : String
   isComplete : Bool
-  bindings : List ParsedBinding  -- per-node bindings
+  bindings : List LocalBinding  -- per-node bindings
   displayExpr : Expr  -- for position matching
   deriving Inhabited
 
@@ -175,7 +173,7 @@ def assignPositions (nodes : Array PrettyPrintedNode) (allPositions : Array (Exp
 def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat (Array (Nat × Nat)))
     (diagnostics : DiagnosticsArray) (text : FileMap) (idx : Nat) (node : PrettyPrintedNode) : GraphNode :=
   -- Get parent's bindings for comparison
-  let parentBindings : List ParsedBinding := node.parentIdx.bind (fun pid => nodes[pid]?) |>.map (·.bindings) |>.getD []
+  let parentBindings : List LocalBinding := node.parentIdx.bind (fun pid => nodes[pid]?) |>.map (·.bindings) |>.getD []
   let edges := (childrenMap.get? idx |>.getD #[]).map fun (cid, strength) =>
     { target := cid, label := nodes[cid]?.map (·.kind.branchLabel) |>.join,
       kind := none, strength := some strength, attributes := Json.mkObj [] : GraphEdge }
@@ -190,17 +188,16 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
   { id := idx, content := .plain node.content, kind := s!"{node.kind}", position := lspPos,
     edges, parent := node.parentIdx, depth := node.parentIdx.map (· + 1) |>.getD 0,
     metadata := Json.mkObj [
-      ("bindings_before", bindingsToJson (parentBindings.map (·.binding)).toArray),
-      ("bindings_after", bindingsToJson (node.bindings.map (·.binding)).toArray),
+      ("bindings_before", bindingsToJson parentBindings.toArray),
+      ("bindings_after", bindingsToJson node.bindings.toArray),
       ("new_binding_indices", Json.arr (newBindingIndices parentBindings node.bindings |>.map toJson)),
       ("expected_type", node.expectedType), ("is_complete", node.isComplete),
       ("branch_label", node.kind.branchLabel.getD "") ],
     diagnostics := nodeDiagnostics }
 
-def extractInitialContext (bindings : List ParsedBinding) : Array LocalBinding :=
-  (bindings.filterMap fun b =>
-    if b.binding.bindingKind == .funParam && b.binding.name.isDisplayableName
-    then some b.binding else none).toArray
+def extractInitialContext (bindings : List LocalBinding) : Array LocalBinding :=
+  (bindings.filter fun b =>
+    b.bindingKind == .funParam && b.name.isDisplayableName).toArray
 
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     (ctx : DagContext) (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do

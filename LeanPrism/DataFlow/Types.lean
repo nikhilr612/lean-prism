@@ -68,14 +68,6 @@ structure DecomposeResult where
   children : Option (Array (Expr × Nat × Array EnclosingBinder)) := none
   deriving Inhabited
 
-structure ParsedBinding where
-  binding : LocalBinding
-  fvarId : FVarId
-  deriving Inhabited
-
-instance : BEq ParsedBinding where
-  beq b1 b2 := b1.fvarId == b2.fvarId
-
 def getDefaultChildren (e : Expr) : Array Expr :=
   match e with
   | .app fn arg => #[fn, arg]
@@ -94,27 +86,24 @@ def bindingKindOf (decl : LocalDecl) : BindingKind :=
   | _ => .funParam
 
 def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
-    (nav : SearchExpression.NavigationContext) : IO ParsedBinding := do
+    (nav : SearchExpression.NavigationContext) : IO LocalBinding := do
   let typeStr ← ppExprStr ppCtx decl.type
   let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
   let navLoc := nav.binderCache.get? decl.fvarId |>.map fun pos =>
     { definition := some { uri := nav.fileUri, position := pos } : PreresolvedNavigationTargets }
   pure {
-    fvarId := decl.fvarId
-    binding := {
-      name := Name.toDisplayString decl.userName
-      type := .plain typeStr
-      value := valueStr.map .plain
-      id := decl.fvarId.name.toString
-      bindingKind := bindingKindOf decl
-      isImplicit := decl.binderInfo == .implicit || decl.binderInfo == .strictImplicit
-      isInstance := decl.binderInfo == .instImplicit
-      navigationLocations := navLoc
-    }
+    name := Name.toDisplayString decl.userName
+    type := .plain typeStr
+    value := valueStr.map .plain
+    id := decl.fvarId.name.toString
+    bindingKind := bindingKindOf decl
+    isImplicit := decl.binderInfo == .implicit || decl.binderInfo == .strictImplicit
+    isInstance := decl.binderInfo == .instImplicit
+    navigationLocations := navLoc
   }
 
 def formatBindings (ppCtx : PPContext) (lctx : LocalContext)
-    (nav : SearchExpression.NavigationContext) : IO (List ParsedBinding) :=
+    (nav : SearchExpression.NavigationContext) : IO (List LocalBinding) :=
   lctx.foldrM (init := []) fun decl acc => do
     if !LocalDecl.isDisplayable decl then return acc
     return (← formatBinding ppCtx decl nav) :: acc
@@ -127,9 +116,9 @@ def bindingsToJson (bindings : Array LocalBinding) : Json :=
       | .matchVar => "match_var" | .forVar => "for_var")
   ]
 
-def newBindingIndices (parent child : List ParsedBinding) : Array Nat :=
+def newBindingIndices (parent child : List LocalBinding) : Array Nat :=
   (child.zipIdx.filterMap fun (b, i) =>
-    if parent.any (·.fvarId == b.fvarId) then none else some i).toArray
+    if parent.any (·.id == b.id) then none else some i).toArray
 
 def isByProofTactic (tacticInfo : Elab.TacticInfo) : Bool :=
   match tacticInfo.stx with
