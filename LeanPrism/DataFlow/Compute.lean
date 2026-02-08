@@ -83,9 +83,12 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
   let (content, expectedType, nodeBindings) ← term.ctx.runMetaM baseLctx do
     let (extLctx, fvars) ← extendContext baseLctx t.binders
     let substExpr := if t.binders.isEmpty then t.node.expr else t.node.expr.instantiate fvars.reverse
-    -- For branch nodes (match arms), use lambdaTelescope to properly instantiate bound variables
     let (exprToPrint, printLctx) ← match t.node.kind with
-      | .branch _ => lambdaTelescope substExpr fun _ body => return (body, ← getLCtx)
+      | .branch _ =>
+        if substExpr.isLambda then
+          lambdaTelescope substExpr fun _ body => return (body, ← getLCtx)
+        else
+          pure (substExpr, extLctx)
       | _ => pure (substExpr, extLctx)
     let content ← ppExprStr (term.ctx.toPPContext printLctx) exprToPrint
     let expectedType ← match term.termInfo.expectedType? with
@@ -196,12 +199,11 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
 
 def extractInitialContext (bindings : List ParsedBinding) : Array LocalBinding :=
   (bindings.filterMap fun b =>
-    if b.binding.bindingKind == .funParam && !b.binding.name.any (· == '✝') && b.binding.name.isUserVisible
+    if b.binding.bindingKind == .funParam && !b.binding.name.isEmpty && !b.binding.name.any (· == '✝')
     then some b.binding else none).toArray
 
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     (ctx : DagContext) (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
-  unless isTermModeTree infoTree do return none
 
   -- Collect terms with positions (like EffectFlow)
   let (terms, allPositions) := collectTermsAndPositions infoTree

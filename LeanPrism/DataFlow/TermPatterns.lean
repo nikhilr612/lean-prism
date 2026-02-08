@@ -31,6 +31,20 @@ def isElaborationLambda : Expr → Bool
   | .lam name _ body _ => name.toString.isSyntheticParamName && isMatchExpr (unwrapMdata body)
   | _ => false
 
+partial def isNestedElaborationLambda : Expr → Bool
+  | .lam name _ body _ =>
+    let body' := unwrapMdata body
+    name.toString.isSyntheticParamName && (isMatchExpr body' || isNestedElaborationLambda body')
+  | _ => false
+
+partial def unwrapElaborationLambdas : Expr → Array EnclosingBinder → Expr × Array EnclosingBinder
+  | .lam name ty body _, binders =>
+    let body' := unwrapMdata body
+    if name.toString.isSyntheticParamName && (isMatchExpr body' || isNestedElaborationLambda body')
+    then unwrapElaborationLambdas body' (binders.push { name, type := ty })
+    else (Expr.lam name ty body .default, binders)
+  | e, binders => (e, binders)
+
 def getMatchScrutinee (e : Expr) : Option Expr :=
   let args := (unwrapMdata e).getAppArgs
   if args.size >= 2 then some args[1]! else none
@@ -79,7 +93,7 @@ def letRule : Rule where
 def lambdaRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.lambda
   priority := 100
-  appliesTo e := e.isLambda && !isElaborationLambda e
+  appliesTo e := e.isLambda && !isElaborationLambda e && !isNestedElaborationLambda e
   run e _ := pure <| match e with
     | .lam name ty body _ =>
       some { nodes := #[{ kind := .lambda name, expr := e, edgeStrength := 3 }],
@@ -115,6 +129,27 @@ private partial def getLambdaBodyAndBinders : Expr → Array EnclosingBinder →
   | .lam name ty body _, binders => getLambdaBodyAndBinders body (binders.push { name, type := ty })
   | e, binders => (e, binders)
 
+def elaborationLambdaRule : Rule where
+  name := `LeanPrism.DataFlow.TermPatterns.elaborationLambda
+  priority := 95
+  appliesTo e := isNestedElaborationLambda e && !isElaborationLambda e
+  run e _ := do
+    let (matchExpr, binders) := unwrapElaborationLambdas e #[]
+    if !isMatchExpr matchExpr then return none
+    let scrutinee := getMatchScrutinee matchExpr
+    let arms := getMatchArms matchExpr
+    let mut nodes : Array RuleNode := #[]
+    if let some scrut := scrutinee then
+      nodes := nodes.push { kind := .matchScrutinee, expr := scrut, edgeStrength := 2 }
+    let scrutineeIdx := if scrutinee.isSome then some 0 else none
+    let mut armChildren : Array (Expr × Nat × Array EnclosingBinder) := #[]
+    for i in [:arms.size] do
+      let (body, armBinders) := getLambdaBodyAndBinders arms[i]! #[]
+      let nodeIdx := nodes.size
+      nodes := nodes.push { kind := .branch s!"arm {i + 1}", expr := arms[i]!, parentIndex := scrutineeIdx, edgeStrength := 1 }
+      armChildren := armChildren.push (body, nodeIdx, binders ++ armBinders)
+    return some { nodes, children := some armChildren }
+
 def matchRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.match
   priority := 90
@@ -135,7 +170,7 @@ def matchRule : Rule where
     return some { nodes, children := some armChildren }
 
 initialize do
-  for rule in #[letRule, lambdaRule, ifThenElseRule, conjunctionRule, matchRule] do
+  for rule in #[letRule, lambdaRule, elaborationLambdaRule, ifThenElseRule, conjunctionRule, matchRule] do
     registerRule rule
 
 end LeanPrism.DataFlow.TermPatterns

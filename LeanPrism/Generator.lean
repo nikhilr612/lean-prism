@@ -79,7 +79,8 @@ def hasTacticInfoAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Ls
     1. TacticInfo at cursor position
     2. Block kind (theorem/lemma/example)
     3. Effectful terms at position
-    4. Tree-wide term mode heuristic -/
+    4. Definition kind (def/abbrev default to dataFlow)
+    5. Tree-wide term mode heuristic -/
 def classifyTree (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position)
     : IO ClassificationResult := do
   -- Priority 1: Position-specific TacticInfo (most reliable)
@@ -95,7 +96,11 @@ def classifyTree (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position)
   if LeanPrism.EffectFlow.isEffectfulAtPosition tree fileMap position then
     return { kind := .effectFlow, reason := .hasEffectfulTerms }
 
-  -- Priority 4: Tree-wide heuristic (fallback)
+  -- Priority 4: Definition kind (def/abbrev default to dataFlow even if they have termination proofs)
+  if blockKind.isSome && blockKind.any (fun k => k ∈ ["definition", "abbreviation"]) then
+    return { kind := .dataFlow, reason := .treeModeHeuristic }
+
+  -- Priority 5: Tree-wide heuristic (fallback)
   if !LeanPrism.DataFlow.isTermModeTree tree then
     return { kind := .proof, reason := .treeModeHeuristic }
 
