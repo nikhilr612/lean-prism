@@ -83,7 +83,11 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
   let (content, expectedType, nodeBindings) ← term.ctx.runMetaM baseLctx do
     let (extLctx, fvars) ← extendContext baseLctx t.binders
     let substExpr := if t.binders.isEmpty then t.node.expr else t.node.expr.instantiate fvars.reverse
-    let content ← ppExprStr (term.ctx.toPPContext extLctx) substExpr
+    -- For branch nodes (match arms), use lambdaTelescope to properly instantiate bound variables
+    let (exprToPrint, printLctx) ← match t.node.kind with
+      | .branch _ => lambdaTelescope substExpr fun _ body => return (body, ← getLCtx)
+      | _ => pure (substExpr, extLctx)
+    let content ← ppExprStr (term.ctx.toPPContext printLctx) exprToPrint
     let expectedType ← match term.termInfo.expectedType? with
       | some ty => forallBoundedTelescope ty (some 1) fun _ body => do
           ppExprStr (term.ctx.toPPContext (← getLCtx)) body
