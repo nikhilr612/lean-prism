@@ -201,6 +201,21 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
           bestPos := pos
     return best
 
+  let initialGoalType := stepsArray[0]?.map (·.goalBefore.obligation.type)
+  let initialHypotheses : Array LocalBinding := stepsArray[0]?.map (fun step =>
+    step.goalBefore.hypotheses.toArray.filterMap fun h =>
+      if h.name.isEmpty || h.isProofTerm then none
+      else some {
+        name := h.name
+        type := h.type
+        value := h.value
+        id := h.id
+        bindingKind := .funParam
+        isImplicit := h.isImplicit
+        isInstance := h.isInstance
+        navigationLocations := h.navigationLocations
+      }) |>.getD #[]
+
   return {
     displayStyle := .proof,
     nodes := nodes,
@@ -209,7 +224,8 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     currentNodeId := currentNodeId,
     blockName := blockName,
     blockKind := blockKind,
-    blockOutput := none,
+    blockOutput := initialGoalType,
+    blockInput := initialHypotheses,
     metadata := Json.mkObj [] }
 
 end LeanPrism.SemanticTableau
