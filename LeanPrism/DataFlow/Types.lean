@@ -58,6 +58,9 @@ structure RuleNode where
   expr : Expr
   parentIndex : Option Nat := none
   edgeStrength : Nat := 2
+  label : Option String := none
+  armIndex : Option Nat := none
+  patternSyntax : Option Syntax := none
   deriving Inhabited
 
 structure EnclosingBinder where
@@ -159,19 +162,19 @@ abbrev Rule := LeanPrism.Rule DecomposeResult
 
 def Rule.simple (name : Name) (priority : Nat := 100)
     (appliesTo : Expr → Bool)
-    (decompose : Expr → LocalContext → MetaM (Option (Array RuleNode))) : Rule :=
+    (decompose : Expr → LocalContext → Option Syntax → MetaM (Option (Array RuleNode))) : Rule :=
   { name, priority, appliesTo
-    run := fun e lctx => do
-      match ← decompose e lctx with
+    run := fun e lctx stx? => do
+      match ← decompose e lctx stx? with
       | some nodes => return some { nodes, children := none }
       | none => return none }
 
 def Rule.withChildren (name : Name) (priority : Nat := 100)
     (appliesTo : Expr → Bool)
-    (decompose : Expr → LocalContext → MetaM (Option (Array RuleNode × Array (Expr × Nat × Array EnclosingBinder)))) : Rule :=
+    (decompose : Expr → LocalContext → Option Syntax → MetaM (Option (Array RuleNode × Array (Expr × Nat × Array EnclosingBinder)))) : Rule :=
   { name, priority, appliesTo
-    run := fun e lctx => do
-      match ← decompose e lctx with
+    run := fun e lctx stx? => do
+      match ← decompose e lctx stx? with
       | some (nodes, children) => return some { nodes, children := some children }
       | none => return none }
 

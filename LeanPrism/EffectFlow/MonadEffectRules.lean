@@ -23,7 +23,7 @@ def stateGetRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.stateGet
   priority := 100
   appliesTo := isStateGet
-  run _ _ := return some { kind := "stateRead", forward := some "s" }
+  run _ _ _ := return some { kind := "stateRead", forward := some "s" }
 
 def ppLastArg (e : Expr) (lctx : LocalContext) : MetaM (Option String) := do
   let args := e.consumeMData.getAppArgs
@@ -37,7 +37,7 @@ def statePutRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.statePut
   priority := 100
   appliesTo := isStatePut
-  run e lctx := do
+  run e lctx _ := do
     let valueStr ← ppLastArg e lctx
     return some { kind := "stateWrite", forward := some "()", backward := valueStr }
 
@@ -45,7 +45,7 @@ def stateModifyRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.stateModify
   priority := 100
   appliesTo := isStateModify
-  run e lctx := do
+  run e lctx _ := do
     let fStr ← ppLastArg e lctx
     return some { kind := "stateModify", forward := some "()", backward := fStr }
 
@@ -59,7 +59,7 @@ def monadBindRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.bind
   priority := 90
   appliesTo := isMonadBind
-  run e _ := do
+  run e _ _ := do
     let some (ma, f) := getLastTwoArgs e | return none
     let boundName := match f.consumeMData with
       | .lam name _ _ _ => Name.toDisplayStringOpt name
@@ -72,7 +72,7 @@ def throwRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.throw
   priority := 100
   appliesTo := isThrow
-  run e lctx := do
+  run e lctx _ := do
     let errStr ← ppLastArg e lctx
     return some { kind := "effectThrow", backward := errStr }
 
@@ -80,7 +80,7 @@ def catchRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.catch
   priority := 100
   appliesTo := isCatch
-  run e _ := do
+  run e _ _ := do
     let some (ma, handler) := getLastTwoArgs e | return none
     return some { kind := "effectCatch",
                   children := #[⟨ma, "control_flow", some "try"⟩, ⟨handler, "error_propagation", some "catch"⟩] }
@@ -89,7 +89,7 @@ def pureRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.pure
   priority := 80
   appliesTo := isPure
-  run e lctx := do
+  run e lctx _ := do
     let valueStr ← ppLastArg e lctx
     return some { kind := "effectReturn", forward := valueStr }
 
@@ -97,7 +97,7 @@ def ifThenElseRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.ifThenElse
   priority := 95
   appliesTo := isIfThenElse
-  run e _ := do
+  run e _ _ := do
     let args := e.consumeMData.getAppArgs
     if h : args.size >= 5 then
       let cond := args[1]

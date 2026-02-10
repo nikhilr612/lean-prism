@@ -35,12 +35,12 @@ structure TraversedNode where
 private def toAbsoluteParent (node : RuleNode) (baseOffset : Nat) (inheritedParent : Option Nat) : Option Nat :=
   node.parentIndex.map (· + baseOffset) |>.orElse fun _ => inheritedParent
 
-partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOffset : Nat)
+partial def traverseExpr (lctx : LocalContext) (e : Expr) (stx? : Option Syntax) (depth : Nat) (baseOffset : Nat)
     (inheritedParent : Option Nat := none) (binders : Array EnclosingBinder := #[])
     : MetaM (List TraversedNode) := do
   if depth >= maxTraverseDepth then return []
   let some rule ← registry.findRule e | return []
-  let some result ← rule.run e lctx | return []
+  let some result ← rule.run e lctx stx? | return []
 
   -- Extend local context with accumulated binders for this node (including rule-specific nodeBinders)
   let allBinders := binders ++ result.nodeBinders
@@ -53,7 +53,7 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOff
 
   let (childNodes, _) ← children.toList.foldlM (init := ([], newOffset))
     fun (acc, offset) (child, parentIdx, childBinders) => do
-      let childResult ← traverseExpr lctx child (depth + 1) offset
+      let childResult ← traverseExpr lctx child none (depth + 1) offset
         (some (parentIdx + baseOffset)) (binders ++ childBinders)
       return (acc ++ childResult, offset + childResult.length)
 
@@ -77,20 +77,11 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
   let (content, expectedType, nodeBindings) ← term.ctx.runMetaM baseLctx do
     let (extLctx, fvars) ← extendContext baseLctx t.binders
     let substExpr := if t.binders.isEmpty then t.node.expr else t.node.expr.instantiate fvars.reverse
-    -- Handle match arm branches specially - extract variable names from lambda
-    let armPattern? ← match t.node.kind with
-      | .branch label =>
-        if substExpr.isLambda && label.startsWith "arm" then
-          lambdaTelescope substExpr fun args _ => do
-            let lctx ← getLCtx
-            let argNames := args.filterMap fun arg =>
-              match arg with
-              | .fvar fvarId => lctx.find? fvarId |>.bind fun decl =>
-                  if Name.isDisplayable decl.userName then some decl.userName.toString else none
-              | _ => none
-            return some (if argNames.isEmpty then "_" else String.intercalate ", " argNames.toList)
-        else pure none
-      | _ => pure none
+    -- Extract pattern from original syntax if available
+    let armPattern? : Option String := t.node.patternSyntax.bind fun stx =>
+      match stx.getSubstring? (withLeading := false) (withTrailing := false) with
+      | some ss => some ss.toString.trimAscii.toString
+      | none => none
     let (exprToPrint, bindingsLctx) ← match t.node.kind with
       | .branch _ =>
         if substExpr.isLambda then
@@ -99,7 +90,6 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
         else
           pure (substExpr, extLctx)
       | _ => pure (substExpr, extLctx)
-    -- Sanitize local context for pretty-printing to avoid inaccessible names
     let printLctx := bindingsLctx.sanitizeNames.run' { options := {} }
     let content ← match armPattern? with
       | some pattern => pure pattern
@@ -229,7 +219,7 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let nav : SearchExpression.NavigationContext := { binderCache, fileUri := ctx.fileUri }
 
-  let traversalResult ← term.ctx.runMetaM lctx (traverseExpr lctx term.termInfo.expr 0 0)
+  let traversalResult ← term.ctx.runMetaM lctx (traverseExpr lctx term.termInfo.expr (some term.termInfo.stx) 0 0)
   if traversalResult.isEmpty then return none
 
   -- Pretty-print nodes (without positions yet)

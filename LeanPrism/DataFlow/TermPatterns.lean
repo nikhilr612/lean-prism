@@ -6,6 +6,15 @@ open Lean Meta
 
 namespace LeanPrism.DataFlow.TermPatterns
 
+def getMatchAltPatternStx (matchStx : Syntax) (armIdx : Nat) : Option Syntax :=
+  if matchStx.getKind != `Lean.Parser.Term.match then none
+  else
+    let matchAlts := matchStx[5]
+    let alts := matchAlts[0].getArgs
+    if h : armIdx < alts.size then
+      some alts[armIdx][1]
+    else none
+
 def isIfThenElse (e : Expr) : Bool :=
   match (Expr.consumeMData e).getAppFn with
   | .const name _ => name == ``ite || name == ``dite
@@ -83,7 +92,7 @@ def letRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.let
   priority := 100
   appliesTo := Expr.isLet
-  run e _ := pure <| match e with
+  run e _ _ := pure <| match e with
     | .letE name ty value body _ =>
       some { nodes := #[{ kind := .binding name, expr := value, edgeStrength := 3 }],
              children := some #[(body, 0, #[{ name, type := ty }])] }
@@ -93,7 +102,7 @@ def lambdaRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.lambda
   priority := 100
   appliesTo e := e.isLambda && !isElaborationLambda e && !isNestedElaborationLambda e
-  run e _ := pure <| match e with
+  run e _ _ := pure <| match e with
     | .lam name ty body _ =>
       some { nodes := #[{ kind := .lambda name, expr := e, edgeStrength := 3 }],
              children := some #[(body, 0, #[{ name, type := ty }])] }
@@ -103,7 +112,7 @@ def ifThenElseRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.ifThenElse
   priority := 90
   appliesTo := isIfThenElse
-  run e _ := do
+  run e _ _ := do
     let some (cond, thenBr, elseBr) := getIfThenElseBranches e | return none
     let condParts := flattenConjunction (extractBoolCondition cond)
     let condNodes : Array RuleNode := condParts.toArray.mapIdx fun i part =>
@@ -119,7 +128,7 @@ def conjunctionRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.conjunction
   priority := 80
   appliesTo e := isConjunction e && !isIfThenElse e
-  run e _ := do
+  run e _ _ := do
     let nodes := flattenConjunction e |>.toArray.mapIdx fun i part =>
       { kind := .conditionPart i, expr := part, edgeStrength := 2 : RuleNode }
     return some { nodes, children := none }
@@ -132,7 +141,7 @@ def elaborationLambdaRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.elaborationLambda
   priority := 95
   appliesTo e := isNestedElaborationLambda e && !isElaborationLambda e
-  run e _ := do
+  run e _ stx? := do
     let (matchExpr, binders) := unwrapElaborationLambdas e #[]
     if !isMatchExpr matchExpr then return none
     let scrutinee := getMatchScrutinee matchExpr
@@ -145,7 +154,8 @@ def elaborationLambdaRule : Rule where
     for i in [:arms.size] do
       let (body, armBinders) := getLambdaBodyAndBinders arms[i]! #[]
       let nodeIdx := nodes.size
-      nodes := nodes.push { kind := .branch s!"arm {i + 1}", expr := arms[i]!, parentIndex := scrutineeIdx, edgeStrength := 1 }
+      let patStx := stx?.bind fun s => getMatchAltPatternStx s i
+      nodes := nodes.push { kind := .branch s!"arm {i + 1}", expr := arms[i]!, parentIndex := scrutineeIdx, edgeStrength := 1, armIndex := some i, patternSyntax := patStx }
       armChildren := armChildren.push (body, nodeIdx, binders ++ armBinders)
     return some { nodes, children := some armChildren, nodeBinders := binders }
 
@@ -153,7 +163,7 @@ def matchRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.match
   priority := 90
   appliesTo := isMatchExpr
-  run e _ := do
+  run e _ stx? := do
     let scrutinee := getMatchScrutinee e
     let arms := getMatchArms e
     let mut nodes : Array RuleNode := #[]
@@ -164,7 +174,8 @@ def matchRule : Rule where
     for i in [:arms.size] do
       let (body, binders) := getLambdaBodyAndBinders arms[i]! #[]
       let nodeIdx := nodes.size
-      nodes := nodes.push { kind := .branch s!"arm {i + 1}", expr := arms[i]!, parentIndex := scrutineeIdx, edgeStrength := 1 }
+      let patStx := stx?.bind fun s => getMatchAltPatternStx s i
+      nodes := nodes.push { kind := .branch s!"arm {i + 1}", expr := arms[i]!, parentIndex := scrutineeIdx, edgeStrength := 1, armIndex := some i, patternSyntax := patStx }
       armChildren := armChildren.push (body, nodeIdx, binders)
     return some { nodes, children := some armChildren }
 

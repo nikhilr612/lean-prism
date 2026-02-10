@@ -34,7 +34,7 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
 
   match ← registry.findRule e with
   | some rule =>
-    match ← rule.run e lctx with
+    match ← rule.run e lctx none with
     | some result => createNode e lctx parentId result
     | none => defaultRecurse e lctx parentId
   | none => defaultRecurse e lctx parentId

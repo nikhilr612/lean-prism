@@ -10,7 +10,7 @@ structure Rule (Result : Type) where
   name : Name
   priority : Nat := 100
   appliesTo : Expr → Bool
-  run : Expr → LocalContext → MetaM (Option Result)
+  run : Expr → LocalContext → Option Syntax → MetaM (Option Result)
   deriving Inhabited
 
 /-- A registry for rules of a specific result type. -/
