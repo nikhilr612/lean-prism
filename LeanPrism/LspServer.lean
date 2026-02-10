@@ -94,10 +94,9 @@ def collectAllDiagnostics (doc : EditableDocument) : IO DiagnosticsArray := do
 /-- Compute DAG from a snapshot using the shared Generator dispatch. -/
 def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
-  let ctx : DagContext := { fileMap := doc.meta.text, fileUri := doc.meta.uri }
-  -- Get diagnostics from the document's diagnosticsRef (the single source of truth in Lean 4.28)
+  let uri := doc.meta.uri
+  let ctx : DagContext := { fileMap := doc.meta.text, fileUri := uri }
   let diagnostics ← collectAllDiagnostics doc
-  LeanPrism.logImpl "LspServer" s!"computeDag: {diagnostics.size} diagnostics from diagnosticsRef"
   Generator.computeDag snap.infoTree position ctx diagnostics
 
 @[server_rpc_method]
@@ -129,9 +128,7 @@ def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)
 def rebroadcastProofDag : RequestM (RequestTask Unit) := do
   let some (uri, position) ← lastCursorRef.get | return .pure ()
   let doc ← RequestM.readDoc
-  -- Only rebroadcast if same document
   if doc.meta.uri != uri then return .pure ()
-
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   RequestM.withWaitFindSnapAtPos position fun snap => do

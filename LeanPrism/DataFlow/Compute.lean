@@ -9,7 +9,7 @@ import LeanPrism.DataFlow.Types
 import LeanPrism.SemanticTableau.Builder
 
 open Lean Elab Server Meta
-open LeanPrism (getBlockName getBlockKind)
+open LeanPrism (getBlockNameFromContext getBlockKind)
 open LeanPrism.SearchExpression (CollectedTerm DagContext BinderCache buildBinderCache collectTermsAndPositions findOutermostTerm findCurrentNodeId ppExprStr)
 open LeanPrism.DataFlow
 open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
@@ -237,7 +237,7 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     rootNodeId := if graphNodes.isEmpty then none else some 0,
     currentNodeId := findCurrentNodeId graphNodes position,
     blockInput := extractInitialContext initialBindings,
-    blockName := getBlockName infoTree,
+    blockName := getBlockNameFromContext term.ctx,
     blockKind := getBlockKind infoTree,
     blockOutput := ppNodesWithPos[0]?.map (·.expectedType) |>.map .plain,
     orphans := #[]

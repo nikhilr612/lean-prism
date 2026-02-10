@@ -37,11 +37,20 @@ def String.isSyntheticParamName (s : String) : Bool :=
 
 namespace LeanPrism
 
+/-- Extract the block name from ContextInfo's parentDecl field.
+    This is position-aware and returns the name of the enclosing declaration. -/
+def getBlockNameFromContext (ctx : Elab.ContextInfo) : Option String :=
+  ctx.parentDecl?.map (·.toString)
+
 /-- Extract the block name from the InfoTree by finding the enclosing command.
-    Uses the same pattern as Lean's DocumentSymbol handler. -/
+    Falls back to command syntax parsing if parentDecl is not available. -/
 def getBlockName (tree : InfoTree) : Option String :=
-  let names := tree.collectNodesBottomUp fun _ctx i _cs acc =>
+  let names := tree.collectNodesBottomUp fun ctx i _cs acc =>
     match i with
+    | .ofTermInfo _ =>
+      match ctx.parentDecl? with
+      | some name => if name.isAnonymous then acc else name.toString :: acc
+      | none => acc
     | .ofCommandInfo ci =>
       let declId := ci.stx.getArg 1 |>.getArg 1
       let id := declId.getArg 0 |>.getId

@@ -11,7 +11,7 @@ import LeanPrism.SemanticTableau.Builder
 import LeanPrism.SemanticTableau.DiffComputation
 
 open Lean Meta Elab Server
-open LeanPrism (getBlockName getBlockKind)
+open LeanPrism (getBlockNameFromContext getBlockKind)
 open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr buildBinderCache NavigationContext formatLocalBinding)
 open LeanPrism.EffectFlow
 open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange diffRichText)
@@ -250,7 +250,7 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
   let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode nodes node ppCtx text diagnostics
   return some {
     displayStyle := .effectflow
-    blockName := getBlockName infoTree
+    blockName := getBlockNameFromContext term.ctx
     blockKind := getBlockKind infoTree
     blockOutput := definitionType
     blockInput := ← extractFunctionParams ppCtx lctx nav
