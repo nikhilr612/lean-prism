@@ -23,12 +23,6 @@ structure ChildRef where
   edgeLabel : Option String := none
   deriving Inhabited
 
-structure ExprPosition where
-  expr : Expr
-  startOffset : Nat
-  endOffset : Option Nat := none
-  deriving Inhabited
-
 structure AnalyzeResult where
   kind : String
   children : Array ChildExpr := #[]
@@ -96,7 +90,6 @@ structure TraverseState where
   nextId : Nat := 0
   depth : Nat := 0
   maxDepth : Nat := 100
-  allPositions : Array ExprPosition := #[]
   unfoldedNames : Std.HashSet Name := {}
   deriving Inhabited
 

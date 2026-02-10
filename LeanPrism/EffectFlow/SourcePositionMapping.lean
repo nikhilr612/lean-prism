@@ -1,5 +1,4 @@
 import Lean
-import Std.Data.HashMap
 import LeanPrism.EffectFlow.EffectNodeTypes
 import LeanPrism.EffectFlow.MonadEffectRules
 import LeanPrism.SearchExpression
@@ -9,41 +8,6 @@ open LeanPrism.EffectFlow
 open LeanPrism.SearchExpression (CollectedTerm collectTerms)
 
 namespace LeanPrism.EffectFlow
-
-def buildChildrenMap (nodes : Array EffectNode) : Std.HashMap Nat (Array Nat) :=
-  nodes.zipIdx.foldl (init := {}) fun map (node, idx) =>
-    match node.parent with
-    | some pid => map.insert pid ((map.get? pid |>.getD #[]).push idx)
-    | none => map
-
-def findAncestorPosition (nodes : Array EffectNode) (idToIdx : Std.HashMap Nat Nat)
-    (node : EffectNode) (fuel : Nat := nodes.size) : Option (Nat × Option Nat) :=
-  match fuel with
-  | 0 => none
-  | fuel + 1 =>
-    match node.position with
-    | some pos => some (pos, node.endPosition)
-    | none => node.parent >>= idToIdx.get? >>= fun idx =>
-      if h : idx < nodes.size then findAncestorPosition nodes idToIdx nodes[idx] fuel
-      else none
-
-def fillMissingPositions (nodes : Array EffectNode) : Array EffectNode :=
-  let idToIdx := nodes.zipIdx.foldl (init := ({} : Std.HashMap Nat Nat)) fun m (node, idx) =>
-    m.insert node.id idx
-  let childrenMap := buildChildrenMap nodes
-  let result := nodes.map fun node =>
-    if node.position.isSome then node
-    else match findAncestorPosition nodes idToIdx node with
-      | some (pos, endPos) => { node with position := some pos, endPosition := endPos }
-      | none => node
-  result.map fun node =>
-    let childRefs := childrenMap.get? node.id |>.getD #[] |>.filterMap fun idx =>
-      if idx < result.size then
-        let childId := result[idx]!.id
-        if node.children.any (·.childId == childId) then none
-        else some { childId, edgeKind := "dataFlow" : ChildRef }
-      else none
-    { node with children := node.children ++ childRefs }
 
 /-- Check if a node's source range contains the cursor position.
     Uses the pattern from Lean 4's `hoverableInfoAtM?`. -/
