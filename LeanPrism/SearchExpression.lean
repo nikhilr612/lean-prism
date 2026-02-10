@@ -157,11 +157,8 @@ def findOutermostTerm (terms : Array CollectedTerm) (text : FileMap) (cursor : L
       isMatchLikeExpr term.termInfo.expr &&
       ruleApplies term.termInfo.expr &&
       positionContains term best
-    -- If we found containing matches, prefer the outermost one
     match selectOutermost matchCandidates with
-    | some matchTerm =>
-      dbg_trace s!"findOutermostTerm: found enclosing match, using it instead of {best.termInfo.expr.ctorName}"
-      some matchTerm
+    | some matchTerm => some matchTerm
     | none => some best
 
 /-! ## Current Node Selection -/

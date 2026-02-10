@@ -7,7 +7,6 @@ import LeanPrism.Protocol
 import LeanPrism.TcpServer
 import LeanPrism.Generator
 import LeanPrism.SemanticTableau.Builder
-import LeanPrism.Logging
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
@@ -40,7 +39,6 @@ structure ShowDocumentParams where
 
 /-- Send a showDocument request to the editor. -/
 def sendShowDocument (uri : String) (line : Nat) (character : Nat) : IO Unit := do
-  log! s!"sendShowDocument: uri={uri} line={line} char={character}"
   match ← serverRequestEmitterRef.get with
   | some emitter =>
     let range : Lsp.Range := {
@@ -53,9 +51,7 @@ def sendShowDocument (uri : String) (line : Nat) (character : Nat) : IO Unit := 
       selection := some range
     }
     let _ ← emitter "window/showDocument" (toJson params)
-    log! "showDocument request sent"
-  | none =>
-    log! "No server request emitter available"
+  | none => pure ()
 
 /-! ## RPC Types -/
 
@@ -86,7 +82,6 @@ def convertDiagnostic (diag : Widget.InteractiveDiagnostic) : LeanPrism.Diagnost
     regardless of which snapshot they originate from. -/
 def collectAllDiagnostics (doc : EditableDocument) : IO DiagnosticsArray := do
   let interactiveDiags ← doc.diagnosticsRef.get
-  LeanPrism.logImpl "LspServer" s!"collectAllDiagnostics: {interactiveDiags.size} diagnostics from diagnosticsRef"
   return interactiveDiags.map fun diag =>
     let info := convertDiagnostic diag
     (diag.range, info)
@@ -116,12 +111,9 @@ Chain onto textDocument/hover to compute and broadcast DAG to TUI clients.
 This uses the same worker that already has elaboration cached, avoiding redundant work.
 -/
 
-/-- Broadcast DAG to TUI server with logging. -/
+/-- Broadcast DAG to TUI server. -/
 def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)
-    (dag : Option GenericDag) : IO Unit := do
-  let kindName := dag.map (fun d => toString d.displayStyle) |>.getD "none"
-  let nodeCount := dag.map (·.nodes.size) |>.getD 0
-  log! s!"  broadcasting dag ({kindName}): nodes={nodeCount}"
+    (dag : Option GenericDag) : IO Unit :=
   srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
 
 /-- Rebroadcast proof DAG at cached cursor position after document changes. -/
@@ -161,13 +153,11 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
   let cursorInfo : EditorCursorPosition := { uri, position, method := "hover" }
   srv.broadcast (.cursor (uri := cursorInfo.uri) (position := cursorInfo.position) (method := cursorInfo.method))
 
-  -- Capture the server request emitter if not already captured
   if (← serverRequestEmitterRef.get).isNone then
     let ctx ← read
     serverRequestEmitterRef.set (some ctx.serverRequestEmitter)
     setNavigateHandler fun navUri navPos => do
       sendShowDocument navUri navPos.line navPos.character
-    log! "Captured serverRequestEmitter and set navigate handler"
 
   -- Compute and broadcast DAG using cached elaboration
   RequestM.withWaitFindSnapAtPos position fun snap => do

@@ -8,7 +8,6 @@ import LeanPrism.EffectFlow.FlowDagBuilder
 import LeanPrism.SemanticTableau.InfoTreeParser
 import LeanPrism.SemanticTableau.Builder
 import LeanPrism.NameUtils
-import LeanPrism.Logging
 
 /-!
 # DAG Generator
@@ -123,7 +122,7 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
     if r.steps.isEmpty then
       return some { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
                     blockName := name, blockKind := blockKind }
-    return some (← GenericDag.buildProof r.steps position name blockKind diagnostics)
+    return some (GenericDag.buildProof r.steps position name blockKind diagnostics)
   | .effectFlow =>
     LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap ctx.fileUri diagnostics
   | .dataFlow =>

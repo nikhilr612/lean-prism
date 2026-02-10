@@ -1,6 +1,5 @@
 import Lean
 import LeanPrism.Protocol
-import LeanPrism.Logging
 import LeanPrism.SemanticTableau.InfoTreeParser
 import LeanPrism.SemanticTableau.DiffComputation
 
@@ -67,10 +66,8 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
 def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     (blockName : Option String := none)
     (blockKind : Option String := none)
-    (diagnostics : DiagnosticsArray := #[]) : IO GenericDag := do
-  -- Debug: always log diagnostic count
-  LeanPrism.logImpl "Builder" s!"buildProof: {steps.length} steps, {diagnostics.size} diagnostics"
-  if steps.isEmpty then return { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] }
+    (diagnostics : DiagnosticsArray := #[]) : GenericDag :=
+  if steps.isEmpty then { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } else
 
   let expandedSteps := expandSteps steps
   let filteredSteps := expandedSteps.filter fun step =>
@@ -123,8 +120,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       result := result.set! idx depth
     return result
 
-  -- Build nodes with diagnostics
-  let nodes : Array GraphNode ← stepsArray.mapIdxM fun idx step => do
+  let nodes : Array GraphNode := stepsArray.mapIdx fun idx step =>
     let goalBefore := step.goalBefore.obligation
     let goalAfter := step.goalAfter.map (·.obligation)
     let hypsBefore := (step.goalBefore.hypotheses.filter (·.name.isDisplayableName)).toArray
@@ -160,10 +156,9 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       ("referenced_theorems", Json.arr #[])
     ]
 
-    -- Extract diagnostics for this node's source range
     let nodeDiagnostics := extractDiagnosticsForRange diagnostics step.position
 
-    return {
+    {
       id := idx,
       content := .plain step.tacticString,
       kind := some "tactic",
@@ -207,7 +202,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
         navigationLocations := h.navigationLocations
       }) |>.getD #[]
 
-  return {
+  {
     displayStyle := .proof,
     nodes := nodes,
     rootNodeId := root,

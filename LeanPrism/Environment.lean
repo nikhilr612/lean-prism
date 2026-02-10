@@ -1,5 +1,4 @@
 import Lean.Util.Path
-import LeanPrism.Logging
 
 /-!
 # Environment Discovery
@@ -28,21 +27,14 @@ def discoverSysroot : IO System.FilePath := do
   | none => Lean.findSysroot
 
 def initEnvironment : IO Unit := do
-  log! "[LeanPrism.Environment] Initializing environment..."
-
   let existingSysroot ← IO.getEnv "LEAN_SYSROOT"
   let existingLeanPath ← IO.getEnv "LEAN_PATH"
 
   let (sysroot, leanPath) ← match existingSysroot with
-    | some _ =>
-      log! "[LeanPrism.Environment] Using existing environment"
-      pure (existingSysroot, existingLeanPath)
+    | some _ => pure (existingSysroot, existingLeanPath)
     | none =>
-      log! "[LeanPrism.Environment] Discovering environment via `lake env printenv`..."
       let discoveredSysroot ← discoverSysroot
       let discoveredPath ← lakeEnvVar "LEAN_PATH"
-      log! s!"[LeanPrism.Environment] Discovered LEAN_SYSROOT: {discoveredSysroot}"
-      log! s!"[LeanPrism.Environment] Discovered LEAN_PATH: {discoveredPath}"
       pure (some discoveredSysroot.toString, discoveredPath)
 
   let sp := leanPath.map System.SearchPath.parse |>.getD []
@@ -52,6 +44,5 @@ def initEnvironment : IO Unit := do
   let fullPath := sp ++ [libDir]
 
   Lean.searchPathRef.set fullPath
-  log! s!"[LeanPrism.Environment] Search path set: {fullPath}"
 
 end LeanPrism.Environment

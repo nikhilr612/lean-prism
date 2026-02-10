@@ -39,7 +39,7 @@ Follow the JSON schema in this repository closely when writing code. Open an iss
 You can debug graph generation using the binary:
 
 ```bash
-lake exe print-json -v Demo/Sorting.lean 3:15
+lake exe print-json Demo/Sorting.lean 3:15
 ```
 
 This will print JSON to standard output of the graph that would be sent over TCP.
@@ -47,8 +47,20 @@ This will print JSON to standard output of the graph that would be sent over TCP
 Are you a Nu user?
 
 ```bash
-lake exe print-json -v Demo/Sorting.lean 3:15 | from json | explore
+lake exe print-json Demo/Sorting.lean 3:15 | from json | explore
 ```
+
+### Tracing
+
+LeanPrism uses Lean's built-in trace infrastructure. Enable tracing in any Lean file with:
+
+```lean
+set_option trace.LeanPrism true
+set_option trace.LeanPrism.server true
+set_option trace.LeanPrism.dag true
+```
+
+Traces appear in the Lean infoview in VSCode or in elaboration messages.
 
 ## Style
 

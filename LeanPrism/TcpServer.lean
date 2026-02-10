@@ -1,7 +1,6 @@
 import Lean
 import Std.Internal.Async
 import LeanPrism.Protocol
-import LeanPrism.Logging
 
 open Lean
 open Std.Net
@@ -98,7 +97,6 @@ def create (port : UInt16) (serverMode : ServerOperatingMode := .standalone)
   let clients ← IO.mkRef #[]
   let nextId ← IO.mkRef 0
   let cachedState ← IO.mkRef {}
-  log! s!"[TcpServer] Listening on 127.0.0.1:{port} for {fileUri.getD "unknown file"}"
   return { server, clients, nextId, serverMode, port, fileUri, portRangeMin, portRangeMax, cachedState }
 
 def sendToClient (client : ClientConnection) (msg : ServerToClientMessage) : IO Bool := do
@@ -122,15 +120,10 @@ def broadcast (srv : TcpServer) (msg : ServerToClientMessage) : IO Unit := do
         { state with dag := some { uri, position := pos, dag } }
     | _ => state
   let clients ← srv.clients.get
-  log! s!"[TcpServer] Broadcasting to {clients.size} clients"
   let mut activeClients := #[]
   for client in clients do
     if ← sendToClient client msg then
-      log! s!"[TcpServer] Sent to client {client.id}"
       activeClients := activeClients.push client
-    else
-      log! s!"[TcpServer] Failed to send to client {client.id}"
-  -- Update clients list, removing disconnected ones
   srv.clients.set activeClients
 
 def findNewlineIdx (s : String) : Option Nat := Id.run do
@@ -161,9 +154,6 @@ partial def readLine (client : TCP.Socket.Client) (buffer : String := "") : Asyn
 
 /-- Handle a single client connection. -/
 def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := do
-  log! s!"[TcpServer] Client {client.id} connected"
-
-  -- Send Connected message and cached state immediately
   let _ ← IO.asTask do
     let connectedMsg := ServerToClientMessage.connected
       (fileUri := srv.fileUri)
@@ -172,51 +162,32 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
       (portRangeMin := some srv.portRangeMin.toNat)
       (serverMode := some srv.serverMode)
     let _ ← sendToClient client connectedMsg
-    -- Send cached state to newly connected client
     let state ← srv.cachedState.get
     if let some info := state.cursor then
-      log! s!"[TcpServer] Sending cached cursor to client {client.id}"
       let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
     if let some cached := state.dag then
-      log! s!"[TcpServer] Sending cached DAG to client {client.id}"
       let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
 
-  -- Read loop for commands from client
   for _ in Lean.Loop.mk do
     let line? ← readLine client.socket
     match line? with
-    | none =>
-      log! s!"[TcpServer] Client {client.id} disconnected"
-      break
+    | none => break
     | some line =>
       if !line.isEmpty then
         match Lean.Json.parse line >>= ClientToServerCommand.fromJson? with
         | .ok cmd =>
           match cmd with
           | .navigate (uri := uri) (position := pos) =>
-            log! s!"[TcpServer] Received navigate command from client {client.id}: {uri}:{pos.line}:{pos.character}"
-            -- Call the navigate handler if set
             if let some handler ← navigateHandlerRef.get then
               handler uri pos
-            else
-              log! "[TcpServer] Navigate handler not set"
-          | .getProofDag (uri := uri) (position := pos) (mode := mode) =>
-            log! s!"[TcpServer] Received getProofDag command from client {client.id}: {uri}:{pos.line}:{pos.character} mode={mode}"
-            -- Note: In library mode, this command cannot be directly handled here
-            -- because we don't have access to the document context.
-            -- The lean-tui client should use its own RPC client instead.
+          | .getProofDag .. => pure ()
           | .ready =>
-            log! s!"[TcpServer] Received ready command from client {client.id}"
-            -- Send cached state to the client
             let state ← srv.cachedState.get
             if let some info := state.cursor then
-              log! s!"[TcpServer] Sending cached cursor to ready client {client.id}"
               let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
             if let some cached := state.dag then
-              log! s!"[TcpServer] Sending cached DAG to ready client {client.id}"
               let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
-        | .error e =>
-          log! s!"[TcpServer] Failed to parse command: {e}"
+        | .error _ => pure ()
 
   -- Remove client from list
   let clients ← srv.clients.get
@@ -272,26 +243,16 @@ def ensureTuiServer (fileUri : Option String := none) : IO (Option TcpServer) :=
   match ← tuiServerRef.get with
   | some srv => return some srv
   | none =>
-    log! "ensureTuiServer: starting TCP server lazily"
     try
       let (minPort, maxPort) ← getPortRange
-      let fileDesc := fileUri.getD "unknown file"
-      log! s!"Looking for available port in range {minPort}-{maxPort} for {fileDesc}"
       match ← TcpServer.createWithAvailablePort minPort maxPort .library fileUri with
       | some srv =>
-        log! s!"TCP server created on port {srv.port}"
         srv.start
         tuiServerRef.set (some srv)
-        log! s!"TCP server started on port {srv.port} for {fileDesc}"
-        log! s!"[LeanPrism] TCP server started on port {srv.port} for {fileDesc}"
         return some srv
       | none =>
-        log! s!"No available port in range {minPort}-{maxPort}"
-        log! s!"[LeanPrism] No available port in range {minPort}-{maxPort}"
         return none
-    catch e =>
-      log! s!"Failed to start TCP server: {e}"
-      log! s!"[LeanPrism] Failed to start TCP server: {e}"
+    catch _ =>
       return none
 
 end LeanPrism
