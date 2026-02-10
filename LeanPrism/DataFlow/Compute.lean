@@ -30,7 +30,8 @@ structure TraversedNode where
   depth : Nat
   parentIdx : Option Nat
   binders : Array EnclosingBinder
-  lctx : LocalContext  -- per-node local context
+  lctx : LocalContext
+  sourcePos : Option (Nat × Option Nat) := none
 
 private def toAbsoluteParent (node : RuleNode) (baseOffset : Nat) (inheritedParent : Option Nat) : Option Nat :=
   node.parentIndex.map (· + baseOffset) |>.orElse fun _ => inheritedParent
@@ -39,22 +40,31 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (stx? : Option Syntax)
     (inheritedParent : Option Nat := none) (binders : Array EnclosingBinder := #[])
     : MetaM (List TraversedNode) := do
   if depth >= maxTraverseDepth then return []
-  let some rule ← registry.findRule e | return []
-  let some result ← rule.run e lctx stx? | return []
+  let applicableRules ← registry.findApplicableRules e
+  let mut result? : Option DecomposeResult := none
+  for rule in applicableRules do
+    if let some r ← rule.run e lctx stx? then
+      result? := some r
+      break
+  let some result := result? | return []
 
-  -- Extend local context with accumulated binders for this node (including rule-specific nodeBinders)
   let allBinders := binders ++ result.nodeBinders
   let (extLctx, _) ← extendContext lctx allBinders
   let nodes := result.nodes.toList.map fun node =>
-    { node, depth, parentIdx := toAbsoluteParent node baseOffset inheritedParent, binders := allBinders, lctx := extLctx }
+    let nodePos := node.patternSyntax.bind fun stx =>
+      match stx.getPos?, stx.getTailPos? with
+      | some start, endOpt => some (start.byteIdx, endOpt.map (·.byteIdx))
+      | none, _ => none
+    { node, depth, parentIdx := toAbsoluteParent node baseOffset inheritedParent,
+      binders := allBinders, lctx := extLctx, sourcePos := nodePos }
 
   let newOffset := baseOffset + result.nodes.size
   let some children := result.children | return nodes
 
   let (childNodes, _) ← children.toList.foldlM (init := ([], newOffset))
-    fun (acc, offset) (child, parentIdx, childBinders) => do
-      let childResult ← traverseExpr lctx child none (depth + 1) offset
-        (some (parentIdx + baseOffset)) (binders ++ childBinders)
+    fun (acc, offset) child => do
+      let childResult ← traverseExpr lctx child.expr child.stx (depth + 1) offset
+        (some (child.parentNodeIdx + baseOffset)) (binders ++ child.binders)
       return (acc ++ childResult, offset + childResult.length)
 
   return nodes ++ childNodes
@@ -104,7 +114,10 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
     let bindings ← formatBindings (term.ctx.toPPContext printLctx) printLctx nav
     return (content, expectedType, bindings)
 
-  return { kind := t.node.kind, content, position := none, endPosition := none, parentIdx := t.parentIdx,
+  return { kind := t.node.kind, content,
+           position := t.sourcePos.map Prod.fst,
+           endPosition := t.sourcePos.bind Prod.snd,
+           parentIdx := t.parentIdx,
            edgeStrength := t.node.edgeStrength, expectedType, isComplete := isCompleteExpr t.node.expr,
            bindings := nodeBindings, displayExpr := t.node.expr }
 
@@ -113,73 +126,6 @@ def buildChildrenMap (nodes : Array PrettyPrintedNode) : Std.HashMap Nat (Array 
     match node.parentIdx with
     | some pid => map.insert pid ((map.get? pid |>.getD #[]).push (idx, node.edgeStrength))
     | none => map
-
-/-- Find ancestor position for nodes without direct position info.
-    Returns both start and end position. -/
-private partial def findAncestorPosition (nodes : Array PrettyPrintedNode) (nodeIdx : Nat) (fuel : Nat := 100)
-    : Option (Nat × Option Nat) :=
-  if fuel == 0 then none
-  else if h : nodeIdx < nodes.size then
-    let node := nodes[nodeIdx]
-    match node.position with
-    | some pos => some (pos, node.endPosition)
-    | none => node.parentIdx.bind fun pid => findAncestorPosition nodes pid (fuel - 1)
-  else none
-
-/-- Assign source positions to nodes by matching expression names to collected positions.
-    Similar to EffectFlow's assignPositions. -/
-def assignPositions (nodes : Array PrettyPrintedNode) (allPositions : Array (Expr × Nat × Option Nat))
-    (diagnostics : DiagnosticsArray) (text : FileMap) : Array PrettyPrintedNode :=
-  if nodes.isEmpty then nodes
-  else
-    let childrenMap := buildChildrenMap nodes
-    match nodes.findIdx? (·.parentIdx.isNone) with
-    | none => nodes
-    | some rootIdx =>
-
-    Id.run do
-      let mut result := nodes
-      let mut claimed : Std.HashSet Nat := {}
-      let mut queue : Array Nat := #[rootIdx]
-      let mut visited : Std.HashSet Nat := {}
-
-      -- First pass: assign positions by matching expression names
-      while !queue.isEmpty do
-        let nodeIdx := queue[0]!
-        queue := queue.eraseIdx! 0
-        if visited.contains nodeIdx then continue
-        visited := visited.insert nodeIdx
-
-        if nodeIdx < result.size then
-          let node := result[nodeIdx]!
-          if let some name := node.displayExpr.getAppFn.constName? then
-            -- Find first unclaimed position with matching const name (positions are sorted by source order)
-            let matching := allPositions.filter fun (e, off, _) =>
-              e.getAppFn.constName? == some name && !claimed.contains off
-            if let some (_, offset, endOffset) := matching[0]? then
-              result := result.set! nodeIdx { node with position := some offset, endPosition := endOffset }
-              claimed := claimed.insert offset
-          for (idx, _) in childrenMap.get? nodeIdx |>.getD #[] do
-            queue := queue.push idx
-
-      -- Second pass: for incomplete leaf nodes without positions, use error diagnostic positions
-      let isLeaf := fun idx => (childrenMap.get? idx |>.getD #[]).isEmpty
-      result := result.mapIdx fun idx node =>
-        if node.position.isSome then node
-        else if !node.isComplete && isLeaf idx then
-          -- Find error diagnostic and use its position
-          match diagnostics.find? fun (_, info) => info.severity == .error with
-          | some (diagRange, _) => { node with
-              position := some (text.lspPosToUtf8Pos diagRange.start).byteIdx,
-              endPosition := some (text.lspPosToUtf8Pos diagRange.end).byteIdx }
-          | none => match findAncestorPosition result idx with
-            | some (pos, endPos) => { node with position := some pos, endPosition := endPos }
-            | none => node
-        else match findAncestorPosition result idx with
-          | some (pos, endPos) => { node with position := some pos, endPosition := endPos }
-          | none => node
-
-      return result
 
 def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat (Array (Nat × Nat)))
     (diagnostics : DiagnosticsArray) (text : FileMap) (idx : Nat) (node : PrettyPrintedNode) : GraphNode :=
@@ -215,8 +161,7 @@ def extractInitialContext (bindings : List LocalBinding) : Array LocalBinding :=
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     (ctx : DagContext) (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
 
-  -- Single traversal to collect terms, positions, and binders
-  let (terms, allPositions, binderCache) := collectTermsPositionsAndBinders infoTree ctx.fileMap
+  let (terms, _, binderCache) := collectTermsPositionsAndBinders infoTree ctx.fileMap
   let rules ← registry.getRules
   let some term := findOutermostTerm terms ctx.fileMap position (LeanPrism.anyRuleApplies rules ·)
     | return none
@@ -224,18 +169,16 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let nav : SearchExpression.NavigationContext := { binderCache, fileUri := ctx.fileUri }
 
-  let traversalResult ← term.ctx.runMetaM lctx (traverseExpr lctx term.termInfo.expr (some term.termInfo.stx) 0 0)
+  let traversalResult ← term.ctx.runMetaM lctx
+    (traverseExpr lctx term.termInfo.expr (some term.termInfo.stx) 0 0 none #[])
   if traversalResult.isEmpty then return none
 
-  -- Pretty-print nodes (without positions yet)
   let ppNodes ← traversalResult.toArray.mapM (ppTraversedNode term lctx · nav)
-  -- Assign positions by matching expressions to source positions
-  let ppNodesWithPos := assignPositions ppNodes allPositions diagnostics ctx.fileMap
-  let childrenMap := buildChildrenMap ppNodesWithPos
-  let graphNodes := ppNodesWithPos.mapIdx (toGraphNode ppNodesWithPos childrenMap diagnostics ctx.fileMap)
+  let childrenMap := buildChildrenMap ppNodes
+  let graphNodes := ppNodes.mapIdx (toGraphNode ppNodes childrenMap diagnostics ctx.fileMap)
 
   -- Extract initial bindings from root node
-  let initialBindings := ppNodesWithPos[0]?.map (·.bindings) |>.getD []
+  let initialBindings := ppNodes[0]?.map (·.bindings) |>.getD []
 
   return some {
     displayStyle := .dataflow, nodes := graphNodes, metadata := Json.mkObj [],
@@ -244,7 +187,7 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     blockInput := extractInitialContext initialBindings,
     blockName := getBlockNameFromContext term.ctx,
     blockKind := getBlockKind infoTree,
-    blockOutput := ppNodesWithPos[0]?.map (·.expectedType) |>.map .plain,
+    blockOutput := ppNodes[0]?.map (·.expectedType) |>.map .plain,
     orphans := #[]
   }
 

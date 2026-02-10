@@ -31,6 +31,9 @@ private def insertSorted (rules : Array (Rule R)) (rule : Rule R) : Array (Rule 
 def getRules (reg : RuleRegistry R) : IO (Array (Rule R)) :=
   reg.ref.get
 
+def findApplicableRules (reg : RuleRegistry R) (e : Expr) : IO (Array (Rule R)) :=
+  (·.filter fun r => r.appliesTo e) <$> reg.getRules
+
 def findRule (reg : RuleRegistry R) (e : Expr) : IO (Option (Rule R)) :=
   (·.find? fun r => r.appliesTo e) <$> reg.getRules
 

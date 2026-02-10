@@ -68,9 +68,16 @@ structure EnclosingBinder where
   type : Expr
   deriving Inhabited
 
+structure ChildExpr where
+  expr : Expr
+  parentNodeIdx : Nat
+  binders : Array EnclosingBinder := #[]
+  stx : Option Syntax := none
+  deriving Inhabited
+
 structure DecomposeResult where
   nodes : Array RuleNode
-  children : Option (Array (Expr × Nat × Array EnclosingBinder)) := none
+  children : Option (Array ChildExpr) := none
   nodeBinders : Array EnclosingBinder := #[]
   deriving Inhabited
 
@@ -171,7 +178,7 @@ def Rule.simple (name : Name) (priority : Nat := 100)
 
 def Rule.withChildren (name : Name) (priority : Nat := 100)
     (appliesTo : Expr → Bool)
-    (decompose : Expr → LocalContext → Option Syntax → MetaM (Option (Array RuleNode × Array (Expr × Nat × Array EnclosingBinder)))) : Rule :=
+    (decompose : Expr → LocalContext → Option Syntax → MetaM (Option (Array RuleNode × Array ChildExpr))) : Rule :=
   { name, priority, appliesTo
     run := fun e lctx stx? => do
       match ← decompose e lctx stx? with

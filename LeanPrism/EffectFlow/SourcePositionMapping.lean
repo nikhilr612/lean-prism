@@ -27,45 +27,16 @@ def findAncestorPosition (nodes : Array EffectNode) (idToIdx : Std.HashMap Nat N
       if h : idx < nodes.size then findAncestorPosition nodes idToIdx nodes[idx] fuel
       else none
 
-def assignPositions (nodes : Array EffectNode) (allPositions : Array ExprPosition)
-    : IO (Array EffectNode) := do
-  if nodes.isEmpty then return nodes
-
-  let childrenMap := buildChildrenMap nodes
-  let some rootIdx := nodes.findIdx? (·.parent.isNone) | return nodes
-
-  let mut result := nodes
-  let mut claimed : Std.HashSet Nat := {}
-  let mut queue : Array Nat := #[rootIdx]
-  let mut visited : Std.HashSet Nat := {}
-
-  while !queue.isEmpty do
-    let nodeIdx := queue[0]!
-    queue := queue.eraseIdx! 0
-    if visited.contains nodeIdx then continue
-    visited := visited.insert nodeIdx
-
-    if nodeIdx < result.size then
-      let node := result[nodeIdx]!
-      if let some name := node.displayExpr.getAppFn.constName? then
-        -- Find first unclaimed position with matching const name (positions are sorted by source order)
-        let matching := allPositions.filter fun pos =>
-          pos.expr.getAppFn.constName? == some name && !claimed.contains pos.startOffset
-        if let some pos := matching[0]? then
-          result := result.set! nodeIdx { node with position := some pos.startOffset, endPosition := pos.endOffset }
-          claimed := claimed.insert pos.startOffset
-      for idx in childrenMap.get? result[nodeIdx]!.id |>.getD #[] do
-        queue := queue.push idx
-
-  let idToIdx := result.zipIdx.foldl (init := ({} : Std.HashMap Nat Nat)) fun m (node, idx) =>
+def fillMissingPositions (nodes : Array EffectNode) : Array EffectNode :=
+  let idToIdx := nodes.zipIdx.foldl (init := ({} : Std.HashMap Nat Nat)) fun m (node, idx) =>
     m.insert node.id idx
-  result := result.map fun node =>
+  let childrenMap := buildChildrenMap nodes
+  let result := nodes.map fun node =>
     if node.position.isSome then node
-    else match findAncestorPosition result idToIdx node with
+    else match findAncestorPosition nodes idToIdx node with
       | some (pos, endPos) => { node with position := some pos, endPosition := endPos }
       | none => node
-
-  return result.map fun node =>
+  result.map fun node =>
     let childRefs := childrenMap.get? node.id |>.getD #[] |>.filterMap fun idx =>
       if idx < result.size then
         let childId := result[idx]!.id
@@ -102,7 +73,6 @@ def findCurrentNode (nodes : Array EffectNode) (position : Lsp.Position) (text :
     : Option Nat :=
   let containing := nodes.filter (effectNodeContainsCursor · text position)
   if containing.isEmpty then
-    -- Fallback: find the last node whose start position is at or before cursor line
     let best := nodes.foldl (init := none) fun best node =>
       match node.position with
       | some byteOffset =>
@@ -115,7 +85,6 @@ def findCurrentNode (nodes : Array EffectNode) (position : Lsp.Position) (text :
       | none => best
     best.map (·.1)
   else
-    -- Prefer smallest (most specific) node
     let best := containing.foldl (init := none) fun best node =>
       let size := effectNodeRangeSize node
       match best with

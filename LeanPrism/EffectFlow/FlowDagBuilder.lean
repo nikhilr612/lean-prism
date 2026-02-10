@@ -28,6 +28,7 @@ def formatBindingsForNode (lctx : LocalContext) (ppCtx : PPContext)
 
 partial def analyzeExpr (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
     (nav : NavigationContext) (parentId : Option Nat := none)
+    (sourcePos : Option (Nat × Option Nat) := none)
     : TraverseM (Option Nat) := do
   let state ← get
   if state.depth >= state.maxDepth then return none
@@ -35,13 +36,13 @@ partial def analyzeExpr (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
   match ← registry.findRule e with
   | some rule =>
     match ← rule.run e lctx none with
-    | some result => createNode e lctx parentId result
-    | none => defaultRecurse e lctx parentId
-  | none => defaultRecurse e lctx parentId
+    | some result => createNode e lctx parentId result sourcePos
+    | none => defaultRecurse e lctx parentId sourcePos
+  | none => defaultRecurse e lctx parentId sourcePos
 
 where
   createNode (e : Expr) (lctx : LocalContext) (parentId : Option Nat) (result : AnalyzeResult)
-      : TraverseM (Option Nat) := do
+      (sourcePos : Option (Nat × Option Nat)) : TraverseM (Option Nat) := do
     let state ← get
     let nodeId := state.nextId
     let displayExpr := result.displayExpr.getD e
@@ -52,7 +53,7 @@ where
     }
 
     let childRefs ← result.children.foldlM (init := #[]) fun acc child => do
-      match ← analyzeExpr child.expr lctx ppCtx nav (some nodeId) with
+      match ← analyzeExpr child.expr lctx ppCtx nav (some nodeId) sourcePos with
       | some childId => pure (acc.push { childId, edgeKind := child.edgeKind, edgeLabel := child.edgeLabel : ChildRef })
       | none => pure acc
 
@@ -64,17 +65,21 @@ where
     let forwards := result.forward.map (fun v => #[{ kind := result.kind, value := v : EffectValue }]) |>.getD #[]
     let forwardExprs := result.forwardExpr.map (fun ex => #[{ kind := result.kind, expr := ex, lctx : DeferredEffect }]) |>.getD #[]
     let backwardExprs := result.backwardExpr.map (fun ex => #[{ kind := result.kind, expr := ex, lctx : DeferredEffect }]) |>.getD #[]
+
     let node : EffectNode := {
       id := nodeId, expr := e, displayExpr, lctx
       bindings, kind := result.kind
       forwards, forwardExprs, backwardExprs
       children := childRefs, parent := parentId, depth := state.depth
+      position := sourcePos.map Prod.fst
+      endPosition := sourcePos.bind Prod.snd
       extraMetadata := result.extraMetadata
     }
     modify fun s => { s with nodes := s.nodes.push node }
     return some nodeId
 
-  tryUnfold (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
+  tryUnfold (e : Expr) (lctx : LocalContext) (parentId : Option Nat)
+      (sourcePos : Option (Nat × Option Nat)) : TraverseM (Option Nat) := do
     let state ← get
     let some (name, us) := e.getAppFn.constName?.map (·, e.getAppFn.constLevels!) | return none
     if name.isAnonymous || name.isNum || name.hasMacroScopes then return none
@@ -88,43 +93,44 @@ where
         displayExpr := some e
         extraMetadata := [("hasDefinitionError", "true")]
       }
-      return ← createNode e lctx parentId errorResult
+      return ← createNode e lctx parentId errorResult sourcePos
     modify fun s => { s with unfoldedNames := s.unfoldedNames.insert name }
-    let result ← analyzeExpr body lctx ppCtx nav parentId
+    let result ← analyzeExpr body lctx ppCtx nav parentId sourcePos
     modify fun s => { s with unfoldedNames := s.unfoldedNames.erase name }
     return result
 
-  defaultRecurse (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
+  defaultRecurse (e : Expr) (lctx : LocalContext) (parentId : Option Nat)
+      (sourcePos : Option (Nat × Option Nat)) : TraverseM (Option Nat) := do
     match e with
     | .app _ _ =>
-      if let some result := ← tryUnfold e lctx parentId then return some result
-      let fnId? ← analyzeExpr e.getAppFn lctx ppCtx nav parentId
+      if let some result := ← tryUnfold e lctx parentId sourcePos then return some result
+      let fnId? ← analyzeExpr e.getAppFn lctx ppCtx nav parentId sourcePos
       let mut firstArgId? : Option Nat := none
       for arg in e.getAppArgs do
-        if let some id := ← analyzeExpr arg lctx ppCtx nav parentId then
+        if let some id := ← analyzeExpr arg lctx ppCtx nav parentId sourcePos then
           if firstArgId?.isNone then firstArgId? := some id
       return firstArgId?.orElse (fun () => fnId?)
 
-    | .const .. => tryUnfold e lctx parentId
+    | .const .. => tryUnfold e lctx parentId sourcePos
 
     | .lam name ty body bi =>
       let fvarId ← mkFreshFVarId
       let lctx' := lctx.mkLocalDecl fvarId name ty bi
       modify fun s => { s with depth := s.depth + 1 }
-      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' ppCtx nav parentId
+      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' ppCtx nav parentId sourcePos
       modify fun s => { s with depth := s.depth - 1 }
       return result
 
     | .letE name ty value body _ =>
-      let _ ← analyzeExpr value lctx ppCtx nav parentId
+      let _ ← analyzeExpr value lctx ppCtx nav parentId sourcePos
       let fvarId ← mkFreshFVarId
       let lctx' := lctx.mkLetDecl fvarId name ty value
       modify fun s => { s with depth := s.depth + 1 }
-      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' ppCtx nav parentId
+      let result ← analyzeExpr (body.instantiate1 (.fvar fvarId)) lctx' ppCtx nav parentId sourcePos
       modify fun s => { s with depth := s.depth - 1 }
       return result
 
-    | .mdata _ inner => analyzeExpr inner lctx ppCtx nav parentId
+    | .mdata _ inner => analyzeExpr inner lctx ppCtx nav parentId sourcePos
     | _ => return none
 
 partial def collectAllDescendantBackwards (nodes : Array EffectNode) (nodeId : Nat)
@@ -157,10 +163,10 @@ def aggregateEffects (nodes : Array EffectNode) : Array EffectNode :=
     { node with backwardExprs := node.backwardExprs ++ bwds }
 
 def analyze (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
-    (nav : NavigationContext) (allPositions : Array ExprPosition := #[])
+    (nav : NavigationContext) (sourcePos : Option (Nat × Option Nat) := none)
     : MetaM (Array EffectNode) := do
-  let (_, state) ← analyzeExpr e lctx ppCtx nav |>.run { allPositions }
-  let withPositions ← assignPositions state.nodes allPositions
+  let (_, state) ← analyzeExpr e lctx ppCtx nav none sourcePos |>.run {}
+  let withPositions := fillMissingPositions state.nodes
   return aggregateEffects withPositions
 
 def diffBindingsByKey (parent child : Array LocalBinding) : Array LocalBinding :=
@@ -242,17 +248,20 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
     (fileUri : String := "") (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
   let rules ← registry.getRules
   -- Single traversal to collect terms, positions, and binders
-  let (terms, rawPositions, binderCache) := collectTermsPositionsAndBinders infoTree text
-  let allPositions := rawPositions.map fun (e, start, endOff) =>
-    { expr := e, startOffset := start, endOffset := endOff : ExprPosition }
+  let (terms, _, binderCache) := collectTermsPositionsAndBinders infoTree text
   let some term := findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·)
     | return none
   let nav : NavigationContext := { binderCache, fileUri }
 
+  -- Initialize source position from the CollectedTerm
+  let sourcePos := match term.startPos, term.endPos with
+    | some start, endOpt => some (start.byteIdx, endOpt.map (·.byteIdx))
+    | none, _ => none
+
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := term.ctx.toPPContext lctx
   let (nodes, definitionType) ← term.ctx.runMetaM lctx do
-    let nodes ← analyze term.termInfo.expr lctx ppCtx nav allPositions
+    let nodes ← analyze term.termInfo.expr lctx ppCtx nav sourcePos
     -- Use expectedType from TermInfo when available to avoid Meta.inferType
     let tyStr ← match term.termInfo.expectedType? with
       | some ty => ppExprStr ppCtx ty
