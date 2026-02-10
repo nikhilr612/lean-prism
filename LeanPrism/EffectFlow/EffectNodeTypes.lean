@@ -14,6 +14,7 @@ structure ChildExpr where
   expr : Expr
   edgeKind : String
   edgeLabel : Option String := none
+  stx : Option Syntax := none
   deriving Inhabited
 
 structure ChildRef where
@@ -32,6 +33,7 @@ structure AnalyzeResult where
   kind : String
   children : Array ChildExpr := #[]
   displayExpr : Option Expr := none
+  nodeSyntax : Option Syntax := none
   forward : Option String := none
   forwardExpr : Option Expr := none
   backwardExpr : Option Expr := none
