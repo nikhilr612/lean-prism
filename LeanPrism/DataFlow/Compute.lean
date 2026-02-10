@@ -4,6 +4,7 @@ import LeanPrism.Protocol
 import LeanPrism.Graph
 import LeanPrism.SearchExpression
 import LeanPrism.Logging
+import LeanPrism.NameUtils
 import LeanPrism.DataFlow.Types
 import LeanPrism.SemanticTableau.Builder
 
@@ -41,10 +42,11 @@ partial def traverseExpr (lctx : LocalContext) (e : Expr) (depth : Nat) (baseOff
   let some rule ← registry.findRule e | return []
   let some result ← rule.run e lctx | return []
 
-  -- Extend local context with accumulated binders for this node
-  let (extLctx, _) ← extendContext lctx binders
+  -- Extend local context with accumulated binders for this node (including rule-specific nodeBinders)
+  let allBinders := binders ++ result.nodeBinders
+  let (extLctx, _) ← extendContext lctx allBinders
   let nodes := result.nodes.toList.map fun node =>
-    { node, depth, parentIdx := toAbsoluteParent node baseOffset inheritedParent, binders, lctx := extLctx }
+    { node, depth, parentIdx := toAbsoluteParent node baseOffset inheritedParent, binders := allBinders, lctx := extLctx }
 
   let newOffset := baseOffset + result.nodes.size
   let some children := result.children | return nodes
@@ -75,21 +77,42 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
   let (content, expectedType, nodeBindings) ← term.ctx.runMetaM baseLctx do
     let (extLctx, fvars) ← extendContext baseLctx t.binders
     let substExpr := if t.binders.isEmpty then t.node.expr else t.node.expr.instantiate fvars.reverse
-    let (exprToPrint, printLctx) ← match t.node.kind with
+    -- Handle match arm branches specially - extract variable names from lambda
+    let armPattern? ← match t.node.kind with
+      | .branch label =>
+        if substExpr.isLambda && label.startsWith "arm" then
+          lambdaTelescope substExpr fun args _ => do
+            let lctx ← getLCtx
+            let argNames := args.filterMap fun arg =>
+              match arg with
+              | .fvar fvarId => lctx.find? fvarId |>.bind fun decl =>
+                  if Name.isDisplayable decl.userName then some decl.userName.toString else none
+              | _ => none
+            return some (if argNames.isEmpty then "_" else String.intercalate ", " argNames.toList)
+        else pure none
+      | _ => pure none
+    let (exprToPrint, bindingsLctx) ← match t.node.kind with
       | .branch _ =>
         if substExpr.isLambda then
-          lambdaTelescope substExpr fun _ body => return (body, ← getLCtx)
+          Meta.withLCtx extLctx {} do
+            lambdaTelescope substExpr fun _ body => return (body, ← getLCtx)
         else
           pure (substExpr, extLctx)
       | _ => pure (substExpr, extLctx)
-    let content ← ppExprStr (term.ctx.toPPContext printLctx) exprToPrint
+    -- Sanitize local context for pretty-printing to avoid inaccessible names
+    let printLctx := bindingsLctx.sanitizeNames.run' { options := {} }
+    let content ← match armPattern? with
+      | some pattern => pure pattern
+      | none => ppExprStr (term.ctx.toPPContext printLctx) exprToPrint
     let expectedType ← match term.termInfo.expectedType? with
       | some ty => forallBoundedTelescope ty (some 1) fun _ body => do
-          ppExprStr (term.ctx.toPPContext (← getLCtx)) body
+          let lctx := (← getLCtx).sanitizeNames.run' { options := {} }
+          ppExprStr (term.ctx.toPPContext lctx) body
       | none => forallBoundedTelescope (← Meta.inferType substExpr) (some 1) fun _ body => do
-          ppExprStr (term.ctx.toPPContext (← getLCtx)) body
-    -- Format bindings for this node's local context
-    let bindings ← formatBindings (term.ctx.toPPContext extLctx) extLctx nav
+          let lctx := (← getLCtx).sanitizeNames.run' { options := {} }
+          ppExprStr (term.ctx.toPPContext lctx) body
+    -- Format bindings for this node's local context (includes lambda-bound vars for branches)
+    let bindings ← formatBindings (term.ctx.toPPContext printLctx) printLctx nav
     return (content, expectedType, bindings)
 
   return { kind := t.node.kind, content, position := none, endPosition := none, parentIdx := t.parentIdx,
@@ -166,8 +189,10 @@ def assignPositions (nodes : Array PrettyPrintedNode) (allPositions : Array (Exp
 
 def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat (Array (Nat × Nat)))
     (diagnostics : DiagnosticsArray) (text : FileMap) (idx : Nat) (node : PrettyPrintedNode) : GraphNode :=
-  -- Get parent's bindings for comparison
+  -- Get parent's bindings for diff computation
   let parentBindings : List LocalBinding := node.parentIdx.bind (fun pid => nodes[pid]?) |>.map (·.bindings) |>.getD []
+  -- Compute diffed bindings
+  let diffedBindings := diffBindingsByKey parentBindings node.bindings
   let edges := (childrenMap.get? idx |>.getD #[]).map fun (cid, strength) =>
     { target := cid, label := nodes[cid]?.map (·.kind.branchLabel) |>.join,
       kind := none, strength := some strength, attributes := Json.mkObj [] : GraphEdge }
@@ -182,9 +207,7 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
   { id := idx, content := .plain node.content, kind := s!"{node.kind}", position := lspPos,
     edges, parent := node.parentIdx, depth := node.parentIdx.map (· + 1) |>.getD 0,
     metadata := Json.mkObj [
-      ("bindings_before", bindingsToJson parentBindings.toArray),
-      ("bindings_after", bindingsToJson node.bindings.toArray),
-      ("new_binding_indices", Json.arr (newBindingIndices parentBindings node.bindings |>.map toJson)),
+      ("bindings", toJson diffedBindings),
       ("expected_type", node.expectedType), ("is_complete", node.isComplete),
       ("branch_label", node.kind.branchLabel.getD "") ],
     diagnostics := nodeDiagnostics }

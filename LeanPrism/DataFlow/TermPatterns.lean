@@ -147,7 +147,7 @@ def elaborationLambdaRule : Rule where
       let nodeIdx := nodes.size
       nodes := nodes.push { kind := .branch s!"arm {i + 1}", expr := arms[i]!, parentIndex := scrutineeIdx, edgeStrength := 1 }
       armChildren := armChildren.push (body, nodeIdx, binders ++ armBinders)
-    return some { nodes, children := some armChildren }
+    return some { nodes, children := some armChildren, nodeBinders := binders }
 
 def matchRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.match

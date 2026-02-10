@@ -110,17 +110,59 @@ private def startsBeforeCursor (term : CollectedTerm) (text : FileMap) (cursor :
   | some startPos => (text.utf8PosToLspPos startPos).line <= cursor.line
   | none => false
 
+/-- Check if an expression is a match/casesOn expression or an elaboration lambda wrapping one. -/
+private partial def isMatchLikeExpr (e : Expr) : Bool :=
+  let e := Expr.consumeMData e
+  match e.getAppFn with
+  | .const (.str _ s) _ => s == "casesOn" || s == "recOn" || s.startsWith "match_"
+  | _ => match e with
+    | .lam name _ body _ =>
+      let nameStr := name.toString
+      let isSynthetic := nameStr == "x" || nameStr == "a" ||
+        (nameStr.startsWith "x_" || nameStr.startsWith "a_") && (nameStr.drop 2).all Char.isDigit ||
+        nameStr.contains "._hyg." || nameStr.contains "._@."
+      isSynthetic && isMatchLikeExpr body
+    | _ => false
+
+/-- Check if term `outer` positionally contains term `inner` (outer's range encloses inner's).
+    For match expressions without startPos, we check if they have the same or larger endPos,
+    since elaborated matches often lack start positions but share end positions with their bodies. -/
+private def positionContains (outer inner : CollectedTerm) : Bool :=
+  match outer.startPos, outer.endPos, inner.startPos, inner.endPos with
+  | some outerStart, some outerEnd, some innerStart, some innerEnd =>
+    outerStart.byteIdx <= innerStart.byteIdx && outerEnd.byteIdx >= innerEnd.byteIdx &&
+    (outerStart.byteIdx < innerStart.byteIdx || outerEnd.byteIdx > innerEnd.byteIdx)
+  | some outerStart, none, some innerStart, _ =>
+    outerStart.byteIdx <= innerStart.byteIdx
+  | none, some outerEnd, some _, some innerEnd =>
+    -- Match without startPos but with endPos that covers inner's end
+    outerEnd.byteIdx >= innerEnd.byteIdx
+  | _, _, _, _ => false
+
 /-- Find the outermost expression matching a predicate, containing the cursor position.
     Uses expression containment to determine hierarchy when position info is incomplete.
     For monadic expressions, source positions may only cover the immediate syntax, not
-    continuations. We include all terms that start at or before the cursor line. -/
+    continuations. We include all terms that start at or before the cursor line.
+    Additionally, if the found term is inside a match expression, prefer the match. -/
 def findOutermostTerm (terms : Array CollectedTerm) (text : FileMap) (cursor : Lsp.Position)
     (ruleApplies : Expr → Bool) : Option CollectedTerm :=
   -- Include terms where rule applies AND term starts at or before cursor line
-  -- This handles monadic continuations where bind position only covers the first line
   let candidates := terms.filter fun term =>
     ruleApplies term.termInfo.expr && startsBeforeCursor term text cursor
-  selectOutermost candidates
+  match selectOutermost candidates with
+  | none => none
+  | some best =>
+    -- Look for match expressions that positionally contain the best candidate
+    let matchCandidates := terms.filter fun term =>
+      isMatchLikeExpr term.termInfo.expr &&
+      ruleApplies term.termInfo.expr &&
+      positionContains term best
+    -- If we found containing matches, prefer the outermost one
+    match selectOutermost matchCandidates with
+    | some matchTerm =>
+      dbg_trace s!"findOutermostTerm: found enclosing match, using it instead of {best.termInfo.expr.ctorName}"
+      some matchTerm
+    | none => some best
 
 /-! ## Current Node Selection -/
 

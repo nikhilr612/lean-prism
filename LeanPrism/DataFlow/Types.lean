@@ -5,9 +5,13 @@ import LeanPrism.Graph
 import LeanPrism.NameUtils
 import LeanPrism.SearchExpression
 import LeanPrism.Rule
+import LeanPrism.SemanticTableau.DiffComputation
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 open Lean Elab Server Meta
 open LeanPrism.SearchExpression (ppExprStr)
+open LeanPrism.SemanticTableau (diffRichText)
 
 namespace LeanPrism.DataFlow
 
@@ -64,6 +68,7 @@ structure EnclosingBinder where
 structure DecomposeResult where
   nodes : Array RuleNode
   children : Option (Array (Expr × Nat × Array EnclosingBinder)) := none
+  nodeBinders : Array EnclosingBinder := #[]
   deriving Inhabited
 
 def getDefaultChildren (e : Expr) : Array Expr :=
@@ -117,6 +122,19 @@ def bindingsToJson (bindings : Array LocalBinding) : Json :=
 def newBindingIndices (parent child : List LocalBinding) : Array Nat :=
   (child.zipIdx.filterMap fun (b, i) =>
     if parent.any (·.id == b.id) then none else some i).toArray
+
+def diffBindingsByKey (parent child : List LocalBinding) : Array LocalBinding :=
+  let parentByName := parent.foldl (init := ({} : Std.HashMap String LocalBinding)) fun m b =>
+    m.insert b.name b
+  let childNames := child.map (·.name)
+  let updated := child.toArray.map fun b =>
+    match parentByName.get? b.name with
+    | some pb => { b with type := diffRichText pb.type b.type }
+    | none => { b with type := b.type.withDiff .added }
+  let removed := parent.filterMap fun b =>
+    if childNames.any (· == b.name) then none
+    else some { b with type := b.type.withDiff .removed }
+  updated ++ removed.toArray
 
 def isByProofTactic (tacticInfo : Elab.TacticInfo) : Bool :=
   match tacticInfo.stx with
