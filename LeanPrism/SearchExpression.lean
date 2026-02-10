@@ -64,30 +64,27 @@ def collectTermsAndPositions (infoTree : InfoTree)
 
 /-! ## Outermost Expression Finding -/
 
-/-- Check if an expression recursively contains any hash from the given set.
-    Used to determine expression containment hierarchy. -/
-private def exprContainsHash (e : Expr) (hashes : Std.HashSet UInt64) : Bool :=
-  (e.find? fun sub => hashes.contains sub.hash).isSome
-
-/-- Select the outermost term using expression containment.
-    The outermost term is the one that contains other matching terms but isn't contained by any.
-    Falls back to position-based selection if containment doesn't yield a unique result. -/
+/-- Select the outermost term by position.
+    The outermost term has the earliest start position (outermost expressions start first).
+    For terms with the same start position, prefer the one with the latest end position. -/
 private def selectOutermost (candidates : Array CollectedTerm) : Option CollectedTerm :=
   if candidates.isEmpty then none
   else if candidates.size == 1 then candidates[0]?
   else
-    -- For each candidate, check how many others it contains
-    let withContainment := candidates.map fun term =>
-      let containsCount := candidates.foldl (init := 0) fun count other =>
-        if other.termInfo.expr.hash != term.termInfo.expr.hash &&
-           let singleHash : Std.HashSet UInt64 := Std.HashSet.ofArray #[other.termInfo.expr.hash]
-           exprContainsHash term.termInfo.expr singleHash
-        then count + 1 else count
-      (term, containsCount)
-
-    -- The outermost should contain the most other expressions
-    let sorted := withContainment.insertionSort fun (_, c1) (_, c2) => c1 > c2
-    sorted[0]?.map (·.1)
+    -- Sort by start position (earliest first), then by end position (latest first)
+    let sorted := candidates.insertionSort fun t1 t2 =>
+      match t1.startPos, t2.startPos with
+      | some p1, some p2 =>
+        if p1.byteIdx != p2.byteIdx then p1.byteIdx < p2.byteIdx
+        else match t1.endPos, t2.endPos with
+          | some e1, some e2 => e1.byteIdx > e2.byteIdx
+          | some _, none => true
+          | none, some _ => false
+          | none, none => false
+      | some _, none => true
+      | none, some _ => false
+      | none, none => false
+    sorted[0]?
 
 /-- Check if a term's position range contains the cursor position.
     For terms without startPos, uses endPos to check if the expression covers the cursor line. -/
@@ -107,12 +104,22 @@ private def containsCursor (term : CollectedTerm) (text : FileMap) (cursor : Lsp
     if endLsp.line >= cursor.line then some term else none
   | none, none => none
 
+/-- Check if a term's start position is at or before the cursor line -/
+private def startsBeforeCursor (term : CollectedTerm) (text : FileMap) (cursor : Lsp.Position) : Bool :=
+  match term.startPos with
+  | some startPos => (text.utf8PosToLspPos startPos).line <= cursor.line
+  | none => false
+
 /-- Find the outermost expression matching a predicate, containing the cursor position.
-    Uses expression containment to determine hierarchy when position info is incomplete. -/
+    Uses expression containment to determine hierarchy when position info is incomplete.
+    For monadic expressions, source positions may only cover the immediate syntax, not
+    continuations. We include all terms that start at or before the cursor line. -/
 def findOutermostTerm (terms : Array CollectedTerm) (text : FileMap) (cursor : Lsp.Position)
     (ruleApplies : Expr → Bool) : Option CollectedTerm :=
-  let candidates := terms.filterMap fun term =>
-    if ruleApplies term.termInfo.expr then containsCursor term text cursor else none
+  -- Include terms where rule applies AND term starts at or before cursor line
+  -- This handles monadic continuations where bind position only covers the first line
+  let candidates := terms.filter fun term =>
+    ruleApplies term.termInfo.expr && startsBeforeCursor term text cursor
   selectOutermost candidates
 
 /-! ## Current Node Selection -/
