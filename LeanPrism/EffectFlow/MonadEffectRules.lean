@@ -61,7 +61,11 @@ def monadBindRule : EffectRule where
   appliesTo := isMonadBind
   run e _ := do
     let some (ma, f) := getLastTwoArgs e | return none
+    let boundName := match f.consumeMData with
+      | .lam name _ _ _ => Name.toDisplayStringOpt name
+      | _ => none
     return some { kind := "effectBind", displayExpr := some ma,
+                  forward := boundName,
                   children := #[⟨ma, "data_flow", some "expand"⟩, ⟨f, "continuation", some "then"⟩] }
 
 def throwRule : EffectRule where
@@ -70,7 +74,7 @@ def throwRule : EffectRule where
   appliesTo := isThrow
   run e lctx := do
     let errStr ← ppLastArg e lctx
-    return some { kind := "effectThrow", forward := errStr }
+    return some { kind := "effectThrow", backward := errStr }
 
 def catchRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.catch
@@ -95,10 +99,14 @@ def ifThenElseRule : EffectRule where
   appliesTo := isIfThenElse
   run e _ := do
     let args := e.consumeMData.getAppArgs
-    if h : args.size >= 3 then
+    if h : args.size >= 5 then
+      let cond := args[1]
+      let thenBr := args[3]
+      let elseBr := args[4]
       return some { kind := "effectBranch",
-                    children := #[⟨args[args.size - 2], "control_flow", some "then"⟩,
-                                 ⟨args[args.size - 1], "control_flow", some "else"⟩] }
+                    displayExpr := some cond,
+                    children := #[⟨thenBr, "control_flow", some "then"⟩,
+                                 ⟨elseBr, "control_flow", some "else"⟩] }
     else return none
 
 initialize do

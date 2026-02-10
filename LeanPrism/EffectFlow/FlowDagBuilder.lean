@@ -61,11 +61,12 @@ where
     let nodePpCtx := { ppCtx with lctx }
     let bindings ← formatBindingsForNode lctx nodePpCtx nav
 
+    let forwards := result.forward.map (fun v => #[{ kind := result.kind, value := v : EffectValue }]) |>.getD #[]
+    let backwards := result.backward.map (fun v => #[{ kind := result.kind, value := v : EffectValue }]) |>.getD #[]
     let node : EffectNode := {
       id := nodeId, expr := e, displayExpr, lctx
       bindings, kind := result.kind
-      forward := result.forward
-      backward := result.backward
+      forwards, backwards
       children := childRefs, parent := parentId, depth := state.depth
       extraMetadata := result.extraMetadata
     }
@@ -74,10 +75,9 @@ where
 
   tryUnfold (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
     let state ← get
-    if state.depth > 1 then return none
-
     let some (name, us) := e.getAppFn.constName?.map (·, e.getAppFn.constLevels!) | return none
     if name.isAnonymous || name.isNum || name.hasMacroScopes then return none
+    if state.unfoldedNames.contains name then return none
 
     let some (.defnInfo val) := (← getEnv).find? name | return none
     let body := (val.value.instantiateLevelParams val.levelParams us).beta e.getAppArgs
@@ -88,7 +88,10 @@ where
         extraMetadata := [("hasDefinitionError", "true")]
       }
       return ← createNode e lctx parentId errorResult
-    analyzeExpr body lctx ppCtx nav parentId
+    modify fun s => { s with unfoldedNames := s.unfoldedNames.insert name }
+    let result ← analyzeExpr body lctx ppCtx nav parentId
+    modify fun s => { s with unfoldedNames := s.unfoldedNames.erase name }
+    return result
 
   defaultRecurse (e : Expr) (lctx : LocalContext) (parentId : Option Nat) : TraverseM (Option Nat) := do
     match e with
@@ -123,11 +126,41 @@ where
     | .mdata _ inner => analyzeExpr inner lctx ppCtx nav parentId
     | _ => return none
 
+partial def collectAllDescendantBackwards (nodes : Array EffectNode) (nodeId : Nat)
+    (visited : Std.HashSet Nat := {}) : Array EffectValue :=
+  if visited.contains nodeId then #[]
+  else
+    let visited' := visited.insert nodeId
+    match nodes.find? (·.id == nodeId) with
+    | none => #[]
+    | some node =>
+      let childEffects := node.children.foldl (init := #[]) fun bwds child =>
+        bwds ++ collectAllDescendantBackwards nodes child.childId visited'
+      node.backwards ++ childEffects
+
+partial def collectExpandBackwards (nodes : Array EffectNode) (nodeId : Nat)
+    (visited : Std.HashSet Nat := {}) : Array EffectValue :=
+  if visited.contains nodeId then #[]
+  else
+    let visited' := visited.insert nodeId
+    match nodes.find? (·.id == nodeId) with
+    | none => #[]
+    | some node =>
+      let expandChildren := node.children.filter fun c => c.edgeLabel == some "expand"
+      expandChildren.foldl (init := #[]) fun bwds child =>
+        bwds ++ collectAllDescendantBackwards nodes child.childId visited'
+
+def aggregateEffects (nodes : Array EffectNode) : Array EffectNode :=
+  nodes.map fun node =>
+    let bwds := collectExpandBackwards nodes node.id
+    { node with backwards := node.backwards ++ bwds }
+
 def analyze (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
     (nav : NavigationContext) (allPositions : Array ExprPosition := #[])
     : MetaM (Array EffectNode) := do
   let (_, state) ← analyzeExpr e lctx ppCtx nav |>.run { allPositions }
-  assignPositions state.nodes allPositions
+  let withPositions ← assignPositions state.nodes allPositions
+  return aggregateEffects withPositions
 
 def diffBindingsByKey (parent child : Array LocalBinding) : Array LocalBinding :=
   let parentByName := parent.foldl (init := ({} : Std.HashMap String LocalBinding)) fun m b =>
@@ -160,8 +193,8 @@ def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx 
   let diffedBindings := diffBindingsByKey parentBindings node.bindings
 
   let baseMetadata : List (String × Json) :=
-    (node.forward.map fun s => ("forward", Json.str s)).toList ++
-    (node.backward.map fun s => ("backward", Json.str s)).toList
+    (if node.forwards.isEmpty then [] else [("forwards", toJson node.forwards)]) ++
+    (if node.backwards.isEmpty then [] else [("backwards", toJson node.backwards)])
   let bindingMetadata : List (String × Json) := [
     ("bindings", toJson diffedBindings)
   ]

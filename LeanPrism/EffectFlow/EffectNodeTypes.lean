@@ -56,6 +56,14 @@ def addToMetadata (metadata : Option Json) (key : String) (value : String) : Jso
     | .obj kvs => .obj (kvs.insert key (.str value))
     | _ => Json.mkObj [(key, value)]
 
+structure EffectValue where
+  kind : String
+  value : String
+  deriving Inhabited
+
+instance : ToJson EffectValue where
+  toJson e := Json.mkObj [("kind", e.kind), ("value", e.value)]
+
 structure EffectNode where
   id : Nat
   expr : Expr
@@ -63,8 +71,8 @@ structure EffectNode where
   lctx : LocalContext
   bindings : Array LocalBinding := #[]
   kind : String
-  forward : Option String := none
-  backward : Option String := none
+  forwards : Array EffectValue := #[]
+  backwards : Array EffectValue := #[]
   position : Option Nat := none
   endPosition : Option Nat := none
   children : Array ChildRef := #[]
@@ -79,6 +87,7 @@ structure TraverseState where
   depth : Nat := 0
   maxDepth : Nat := 100
   allPositions : Array ExprPosition := #[]
+  unfoldedNames : Std.HashSet Name := {}
   deriving Inhabited
 
 abbrev TraverseM := StateT TraverseState MetaM
