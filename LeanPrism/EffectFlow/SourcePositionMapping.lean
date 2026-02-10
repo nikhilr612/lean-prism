@@ -17,13 +17,15 @@ def buildChildrenMap (nodes : Array EffectNode) : Std.HashMap Nat (Array Nat) :=
     | none => map
 
 def findAncestorPosition (nodes : Array EffectNode) (idToIdx : Std.HashMap Nat Nat)
-    (node : EffectNode) (fuel : Nat := nodes.size) : Option Nat :=
+    (node : EffectNode) (fuel : Nat := nodes.size) : Option (Nat × Option Nat) :=
   match fuel with
   | 0 => none
   | fuel + 1 =>
-    node.position <|> (node.parent >>= idToIdx.get? >>= fun idx =>
+    match node.position with
+    | some pos => some (pos, node.endPosition)
+    | none => node.parent >>= idToIdx.get? >>= fun idx =>
       if h : idx < nodes.size then findAncestorPosition nodes idToIdx nodes[idx] fuel
-      else none)
+      else none
 
 def assignPositions (nodes : Array EffectNode) (allPositions : Array ExprPosition)
     : IO (Array EffectNode) := do
@@ -59,7 +61,9 @@ def assignPositions (nodes : Array EffectNode) (allPositions : Array ExprPositio
     m.insert node.id idx
   result := result.map fun node =>
     if node.position.isSome then node
-    else { node with position := findAncestorPosition result idToIdx node }
+    else match findAncestorPosition result idToIdx node with
+      | some (pos, endPos) => { node with position := some pos, endPosition := endPos }
+      | none => node
 
   return result.map fun node =>
     let childRefs := childrenMap.get? node.id |>.getD #[] |>.filterMap fun idx =>

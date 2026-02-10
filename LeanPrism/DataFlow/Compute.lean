@@ -114,13 +114,16 @@ def buildChildrenMap (nodes : Array PrettyPrintedNode) : Std.HashMap Nat (Array 
     | some pid => map.insert pid ((map.get? pid |>.getD #[]).push (idx, node.edgeStrength))
     | none => map
 
-/-- Find ancestor position for nodes without direct position info. -/
+/-- Find ancestor position for nodes without direct position info.
+    Returns both start and end position. -/
 private partial def findAncestorPosition (nodes : Array PrettyPrintedNode) (nodeIdx : Nat) (fuel : Nat := 100)
-    : Option Nat :=
+    : Option (Nat × Option Nat) :=
   if fuel == 0 then none
   else if h : nodeIdx < nodes.size then
     let node := nodes[nodeIdx]
-    node.position <|> (node.parentIdx.bind fun pid => findAncestorPosition nodes pid (fuel - 1))
+    match node.position with
+    | some pos => some (pos, node.endPosition)
+    | none => node.parentIdx.bind fun pid => findAncestorPosition nodes pid (fuel - 1)
   else none
 
 /-- Assign source positions to nodes by matching expression names to collected positions.
@@ -169,8 +172,12 @@ def assignPositions (nodes : Array PrettyPrintedNode) (allPositions : Array (Exp
           | some (diagRange, _) => { node with
               position := some (text.lspPosToUtf8Pos diagRange.start).byteIdx,
               endPosition := some (text.lspPosToUtf8Pos diagRange.end).byteIdx }
-          | none => { node with position := findAncestorPosition result idx }
-        else { node with position := findAncestorPosition result idx }
+          | none => match findAncestorPosition result idx with
+            | some (pos, endPos) => { node with position := some pos, endPosition := endPos }
+            | none => node
+        else match findAncestorPosition result idx with
+          | some (pos, endPos) => { node with position := some pos, endPosition := endPos }
+          | none => node
 
       return result
 
