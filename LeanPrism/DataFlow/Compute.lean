@@ -10,7 +10,7 @@ import LeanPrism.SemanticTableau.Builder
 
 open Lean Elab Server Meta
 open LeanPrism (getBlockNameFromContext getBlockKind)
-open LeanPrism.SearchExpression (CollectedTerm DagContext BinderCache buildBinderCache collectTermsAndPositions findOutermostTerm findCurrentNodeId ppExprStr)
+open LeanPrism.SearchExpression (CollectedTerm DagContext BinderCache collectTermsPositionsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
 open LeanPrism.DataFlow
 open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
 open LeanPrism.SemanticTableau.InfoTreeParser (SourceRange)
@@ -94,13 +94,12 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
     let content ← match armPattern? with
       | some pattern => pure pattern
       | none => ppExprStr (term.ctx.toPPContext printLctx) exprToPrint
+    -- Use expectedType from TermInfo when available; skip inference when none
     let expectedType ← match term.termInfo.expectedType? with
       | some ty => forallBoundedTelescope ty (some 1) fun _ body => do
           let lctx := (← getLCtx).sanitizeNames.run' { options := {} }
           ppExprStr (term.ctx.toPPContext lctx) body
-      | none => forallBoundedTelescope (← Meta.inferType substExpr) (some 1) fun _ body => do
-          let lctx := (← getLCtx).sanitizeNames.run' { options := {} }
-          ppExprStr (term.ctx.toPPContext lctx) body
+      | none => pure ""
     -- Format bindings for this node's local context (includes lambda-bound vars for branches)
     let bindings ← formatBindings (term.ctx.toPPContext printLctx) printLctx nav
     return (content, expectedType, bindings)
@@ -138,7 +137,6 @@ def assignPositions (nodes : Array PrettyPrintedNode) (allPositions : Array (Exp
     Id.run do
       let mut result := nodes
       let mut claimed : Std.HashSet Nat := {}
-      let mut occurrences : Std.HashMap Name Nat := {}
       let mut queue : Array Nat := #[rootIdx]
       let mut visited : Std.HashSet Nat := {}
 
@@ -152,11 +150,10 @@ def assignPositions (nodes : Array PrettyPrintedNode) (allPositions : Array (Exp
         if nodeIdx < result.size then
           let node := result[nodeIdx]!
           if let some name := node.displayExpr.getAppFn.constName? then
-            let occIdx := occurrences.get? name |>.getD 0
-            occurrences := occurrences.insert name (occIdx + 1)
+            -- Find first unclaimed position with matching const name (positions are sorted by source order)
             let matching := allPositions.filter fun (e, off, _) =>
               e.getAppFn.constName? == some name && !claimed.contains off
-            if let some (_, offset, endOffset) := matching[occIdx]? then
+            if let some (_, offset, endOffset) := matching[0]? then
               result := result.set! nodeIdx { node with position := some offset, endPosition := endOffset }
               claimed := claimed.insert offset
           for (idx, _) in childrenMap.get? nodeIdx |>.getD #[] do
@@ -188,6 +185,7 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
       kind := none, strength := some strength, attributes := Json.mkObj [] : GraphEdge }
   -- Convert byte offset to LSP position
   let lspPos := node.position.map (fun off => text.utf8PosToLspPos ⟨off⟩) |>.getD ⟨0, 0⟩
+  let lspEndPos := node.endPosition.map (fun off => text.utf8PosToLspPos ⟨off⟩)
   -- Extract diagnostics for this node's source range
   let nodeRange : SourceRange := match node.position, node.endPosition with
     | some start, some stop => { start := text.utf8PosToLspPos ⟨start⟩, stop := text.utf8PosToLspPos ⟨stop⟩ }
@@ -195,6 +193,7 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
     | _, _ => { start := lspPos, stop := lspPos }
   let nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
   { id := idx, content := .plain node.content, kind := s!"{node.kind}", position := lspPos,
+    endPosition := lspEndPos,
     edges, parent := node.parentIdx, depth := node.parentIdx.map (· + 1) |>.getD 0,
     metadata := Json.mkObj [
       ("bindings", toJson diffedBindings),
@@ -209,9 +208,8 @@ def extractInitialContext (bindings : List LocalBinding) : Array LocalBinding :=
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
     (ctx : DagContext) (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
 
-  -- Collect terms with positions (like EffectFlow)
-  let (terms, allPositions) := collectTermsAndPositions infoTree
-  let binderCache := buildBinderCache infoTree ctx.fileMap
+  -- Single traversal to collect terms, positions, and binders
+  let (terms, allPositions, binderCache) := collectTermsPositionsAndBinders infoTree ctx.fileMap
   let rules ← registry.getRules
   let some term := findOutermostTerm terms ctx.fileMap position (LeanPrism.anyRuleApplies rules ·)
     | return none
@@ -235,7 +233,7 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
   return some {
     displayStyle := .dataflow, nodes := graphNodes, metadata := Json.mkObj [],
     rootNodeId := if graphNodes.isEmpty then none else some 0,
-    currentNodeId := findCurrentNodeId graphNodes position,
+    currentNodeId := findCurrentNodeId graphNodes ctx.fileMap position,
     blockInput := extractInitialContext initialBindings,
     blockName := getBlockNameFromContext term.ctx,
     blockKind := getBlockKind infoTree,

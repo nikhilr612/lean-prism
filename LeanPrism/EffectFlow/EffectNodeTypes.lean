@@ -33,7 +33,8 @@ structure AnalyzeResult where
   children : Array ChildExpr := #[]
   displayExpr : Option Expr := none
   forward : Option String := none
-  backward : Option String := none
+  forwardExpr : Option Expr := none
+  backwardExpr : Option Expr := none
   extraMetadata : List (String × String) := []
   deriving Inhabited
 
@@ -64,6 +65,12 @@ structure EffectValue where
 instance : ToJson EffectValue where
   toJson e := Json.mkObj [("kind", e.kind), ("value", e.value)]
 
+structure DeferredEffect where
+  kind : String
+  expr : Expr
+  lctx : LocalContext
+  deriving Inhabited
+
 structure EffectNode where
   id : Nat
   expr : Expr
@@ -72,7 +79,8 @@ structure EffectNode where
   bindings : Array LocalBinding := #[]
   kind : String
   forwards : Array EffectValue := #[]
-  backwards : Array EffectValue := #[]
+  forwardExprs : Array DeferredEffect := #[]
+  backwardExprs : Array DeferredEffect := #[]
   position : Option Nat := none
   endPosition : Option Nat := none
   children : Array ChildRef := #[]

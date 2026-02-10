@@ -301,7 +301,7 @@
     "GraphNode": {
       "type": "object",
       "description": "A node in the unified graph with content, edges, and extensible metadata. Used by all display styles (proof, dataflow, effectflow).",
-      "x-field-order": ["id", "content", "kind", "position", "edges", "parent", "depth", "metadata", "diagnostics"],
+      "x-field-order": ["id", "content", "kind", "position", "end_position", "edges", "parent", "depth", "metadata", "diagnostics"],
       "properties": {
         "id": {
           "type": "integer",
@@ -319,6 +319,10 @@
         "position": {
           "$ref": "#/$defs/LineCharacterPosition",
           "description": "Source position where this node's expression/tactic appears."
+        },
+        "end_position": {
+          "$ref": "#/$defs/LineCharacterPosition",
+          "description": "End position of this node's source range. Used with position for cursor containment checks."
         },
         "edges": {
           "type": "array",

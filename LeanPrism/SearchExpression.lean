@@ -166,17 +166,59 @@ def findOutermostTerm (terms : Array CollectedTerm) (text : FileMap) (cursor : L
 
 /-! ## Current Node Selection -/
 
-/-- Find the current node ID based on cursor position.
-    Returns the ID of the last node whose position is at or before the cursor. -/
-def findCurrentNodeId (nodes : Array GraphNode) (cursor : Lsp.Position) : Option Nat :=
-  let best : Option (Nat × Nat) := nodes.foldl (init := none) fun best node =>
-    if node.position.line <= cursor.line then
+/-- Check if a node's source range contains the cursor position.
+    Uses the pattern from Lean 4's `hoverableInfoAtM?` in `Lean/Server/InfoUtils.lean`. -/
+private def nodeContainsCursor (node : GraphNode) (text : FileMap) (cursor : Lsp.Position) : Bool :=
+  let hasRealPosition := node.position.line != 0 || node.position.character != 0
+  if !hasRealPosition then false
+  else
+    let cursorPos := text.lspPosToUtf8Pos cursor
+    let nodeStart := text.lspPosToUtf8Pos node.position
+    match node.endPosition with
+    | some endPos =>
+      let nodeEnd := text.lspPosToUtf8Pos endPos
+      nodeStart.byteIdx <= cursorPos.byteIdx && cursorPos.byteIdx < nodeEnd.byteIdx
+    | none =>
+      -- For nodes without end position, check if cursor is at or after start on same line
+      node.position.line == cursor.line && node.position.character <= cursor.character
+
+/-- Compute the size of a node's source range (for preferring more specific nodes). -/
+private def nodeRangeSize (node : GraphNode) (text : FileMap) : Nat :=
+  match node.endPosition with
+  | some endPos =>
+    let startOff := (text.lspPosToUtf8Pos node.position).byteIdx
+    let endOff := (text.lspPosToUtf8Pos endPos).byteIdx
+    endOff - startOff
+  | none => 0
+
+/-- Find the current node ID based on cursor position using range containment.
+    Uses the pattern from Lean 4's `hoverableInfoAtM?`:
+    1. Find all nodes whose range contains the cursor
+    2. Prefer the smallest (most specific) node
+    Skips nodes at position (0,0) which indicates no real position was assigned. -/
+def findCurrentNodeId (nodes : Array GraphNode) (text : FileMap) (cursor : Lsp.Position) : Option Nat :=
+  -- Find all nodes whose range contains cursor
+  let containing := nodes.filter (nodeContainsCursor · text cursor)
+  if containing.isEmpty then
+    -- Fallback: find the last node whose start position is at or before cursor line
+    let hasRealPosition (node : GraphNode) : Bool :=
+      node.position.line != 0 || node.position.character != 0
+    let best : Option (Nat × Nat) := nodes.foldl (init := none) fun best node =>
+      if hasRealPosition node && node.position.line <= cursor.line then
+        match best with
+        | some (_, bestLine) =>
+          if node.position.line >= bestLine then some (node.id, node.position.line) else best
+        | none => some (node.id, node.position.line)
+      else best
+    best.map (·.1)
+  else
+    -- Prefer smallest (most specific) node
+    let best := containing.foldl (init := none) fun best node =>
+      let size := nodeRangeSize node text
       match best with
-      | some (_, bestLine) =>
-        if node.position.line >= bestLine then some (node.id, node.position.line) else best
-      | none => some (node.id, node.position.line)
-    else best
-  best.map (·.1)
+      | some (_, bestSize) => if size < bestSize || (size == 0 && bestSize == 0) then some (node.id, size) else best
+      | none => some (node.id, size)
+    best.map (·.1)
 
 /-! ## Binder Cache -/
 
@@ -206,6 +248,30 @@ def collectTermsAndBinders (infoTree : InfoTree) (text : FileMap)
       else cache
       (terms', cache')
     | _ => (terms, cache)
+
+/-- Collect terms, expression positions, and binder cache in a single InfoTree traversal.
+    This is the most efficient method when all three are needed. -/
+def collectTermsPositionsAndBinders (infoTree : InfoTree) (text : FileMap)
+    : Array CollectedTerm × Array (Expr × Nat × Option Nat) × BinderCache :=
+  let (terms, unsorted, cache) := infoTree.foldInfo (init := (#[], #[], {}))
+    fun ctx info (terms, positions, cache) =>
+      match info with
+      | .ofTermInfo termInfo =>
+        let terms' := terms.push { ctx, termInfo, startPos := info.pos?, endPos := info.tailPos? }
+        let positions' := match info.pos? with
+          | some pos =>
+            let endPos := info.tailPos?.map (·.byteIdx)
+            positions.push (termInfo.expr, pos.byteIdx, endPos)
+          | none => positions
+        let cache' := if termInfo.isBinder then
+          match termInfo.expr with
+          | .fvar fvarId => info.range?.map (fun r =>
+              cache.insert fvarId (text.utf8PosToLspPos r.start)) |>.getD cache
+          | _ => cache
+        else cache
+        (terms', positions', cache')
+      | _ => (terms, positions, cache)
+  (terms, unsorted.insertionSort fun (_, p1, _) (_, p2, _) => p1 < p2, cache)
 
 /-! ## Per-file Context -/
 

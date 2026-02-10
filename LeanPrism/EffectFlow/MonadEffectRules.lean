@@ -23,31 +23,22 @@ def stateGetRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.stateGet
   priority := 100
   appliesTo := isStateGet
-  run _ _ _ := return some { kind := "stateRead", forward := some "s" }
+  run _ _ _ := return some { kind := "stateRead" }
 
-def ppLastArg (e : Expr) (lctx : LocalContext) : MetaM (Option String) := do
-  let args := e.consumeMData.getAppArgs
-  match args.back? with
-  | some last =>
-    withLCtx lctx (← getLocalInstances) do
-      return some (toString (← Meta.ppExpr last))
-  | none => return none
+def getLastArg (e : Expr) : Option Expr :=
+  e.consumeMData.getAppArgs.back?
 
 def statePutRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.statePut
   priority := 100
   appliesTo := isStatePut
-  run e lctx _ := do
-    let valueStr ← ppLastArg e lctx
-    return some { kind := "stateWrite", forward := some "()", backward := valueStr }
+  run e _ _ := return some { kind := "stateWrite", backwardExpr := getLastArg e }
 
 def stateModifyRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.stateModify
   priority := 100
   appliesTo := isStateModify
-  run e lctx _ := do
-    let fStr ← ppLastArg e lctx
-    return some { kind := "stateModify", forward := some "()", backward := fStr }
+  run e _ _ := return some { kind := "stateModify", backwardExpr := getLastArg e }
 
 def getLastTwoArgs (e : Expr) : Option (Expr × Expr) :=
   let args := e.consumeMData.getAppArgs
@@ -72,9 +63,7 @@ def throwRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.throw
   priority := 100
   appliesTo := isThrow
-  run e lctx _ := do
-    let errStr ← ppLastArg e lctx
-    return some { kind := "effectThrow", backward := errStr }
+  run e _ _ := return some { kind := "effectThrow", backwardExpr := getLastArg e }
 
 def catchRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.catch
@@ -89,9 +78,7 @@ def pureRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.pure
   priority := 80
   appliesTo := isPure
-  run e lctx _ := do
-    let valueStr ← ppLastArg e lctx
-    return some { kind := "effectReturn", forward := valueStr }
+  run e _ _ := return some { kind := "effectReturn", forwardExpr := getLastArg e }
 
 def ifThenElseRule : EffectRule where
   name := `LeanPrism.EffectFlow.MonadPatterns.ifThenElse

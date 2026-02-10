@@ -12,7 +12,7 @@ import LeanPrism.SemanticTableau.DiffComputation
 
 open Lean Meta Elab Server
 open LeanPrism (getBlockNameFromContext getBlockKind)
-open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsAndPositions findOutermostTerm extractFunctionParams ppExprStr buildBinderCache NavigationContext formatLocalBinding)
+open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsPositionsAndBinders findOutermostTerm extractFunctionParams ppExprStr NavigationContext formatLocalBinding)
 open LeanPrism.EffectFlow
 open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange diffRichText)
 open LeanPrism.SemanticTableau.InfoTreeParser (SourceRange)
@@ -62,11 +62,12 @@ where
     let bindings ← formatBindingsForNode lctx nodePpCtx nav
 
     let forwards := result.forward.map (fun v => #[{ kind := result.kind, value := v : EffectValue }]) |>.getD #[]
-    let backwards := result.backward.map (fun v => #[{ kind := result.kind, value := v : EffectValue }]) |>.getD #[]
+    let forwardExprs := result.forwardExpr.map (fun ex => #[{ kind := result.kind, expr := ex, lctx : DeferredEffect }]) |>.getD #[]
+    let backwardExprs := result.backwardExpr.map (fun ex => #[{ kind := result.kind, expr := ex, lctx : DeferredEffect }]) |>.getD #[]
     let node : EffectNode := {
       id := nodeId, expr := e, displayExpr, lctx
       bindings, kind := result.kind
-      forwards, backwards
+      forwards, forwardExprs, backwardExprs
       children := childRefs, parent := parentId, depth := state.depth
       extraMetadata := result.extraMetadata
     }
@@ -127,7 +128,7 @@ where
     | _ => return none
 
 partial def collectAllDescendantBackwards (nodes : Array EffectNode) (nodeId : Nat)
-    (visited : Std.HashSet Nat := {}) : Array EffectValue :=
+    (visited : Std.HashSet Nat := {}) : Array DeferredEffect :=
   if visited.contains nodeId then #[]
   else
     let visited' := visited.insert nodeId
@@ -136,10 +137,10 @@ partial def collectAllDescendantBackwards (nodes : Array EffectNode) (nodeId : N
     | some node =>
       let childEffects := node.children.foldl (init := #[]) fun bwds child =>
         bwds ++ collectAllDescendantBackwards nodes child.childId visited'
-      node.backwards ++ childEffects
+      node.backwardExprs ++ childEffects
 
 partial def collectExpandBackwards (nodes : Array EffectNode) (nodeId : Nat)
-    (visited : Std.HashSet Nat := {}) : Array EffectValue :=
+    (visited : Std.HashSet Nat := {}) : Array DeferredEffect :=
   if visited.contains nodeId then #[]
   else
     let visited' := visited.insert nodeId
@@ -153,7 +154,7 @@ partial def collectExpandBackwards (nodes : Array EffectNode) (nodeId : Nat)
 def aggregateEffects (nodes : Array EffectNode) : Array EffectNode :=
   nodes.map fun node =>
     let bwds := collectExpandBackwards nodes node.id
-    { node with backwards := node.backwards ++ bwds }
+    { node with backwardExprs := node.backwardExprs ++ bwds }
 
 def analyze (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
     (nav : NavigationContext) (allPositions : Array ExprPosition := #[])
@@ -175,6 +176,11 @@ def diffBindingsByKey (parent child : Array LocalBinding) : Array LocalBinding :
     else some { b with type := b.type.withDiff .removed }
   updated ++ removed
 
+def ppDeferredEffect (ppCtx : PPContext) (eff : DeferredEffect) : IO EffectValue := do
+  let effPpCtx := { ppCtx with lctx := eff.lctx }
+  let valueStr ← ppExprStr effPpCtx eff.expr
+  pure { kind := eff.kind, value := valueStr }
+
 def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx : PPContext)
     (text : FileMap) (diagnostics : DiagnosticsArray := #[]) : IO GraphNode := do
   let nodePpCtx := { ppCtx with lctx := node.lctx }
@@ -192,9 +198,12 @@ def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx 
     |>.map (·.bindings) |>.getD #[]
   let diffedBindings := diffBindingsByKey parentBindings node.bindings
 
+  let ppForwards ← node.forwardExprs.mapM (ppDeferredEffect nodePpCtx)
+  let allForwards := node.forwards ++ ppForwards
+  let backwards ← node.backwardExprs.mapM (ppDeferredEffect nodePpCtx)
   let baseMetadata : List (String × Json) :=
-    (if node.forwards.isEmpty then [] else [("forwards", toJson node.forwards)]) ++
-    (if node.backwards.isEmpty then [] else [("backwards", toJson node.backwards)])
+    (if allForwards.isEmpty then [] else [("forwards", toJson allForwards)]) ++
+    (if backwards.isEmpty then [] else [("backwards", toJson backwards)])
   let bindingMetadata : List (String × Json) := [
     ("bindings", toJson diffedBindings)
   ]
@@ -210,7 +219,11 @@ def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx 
       strength := some strength, attributes := Json.mkObj [] : GraphEdge }
   let position := node.position.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
   let lspPos := position.getD ⟨0, 0⟩
-  let nodeRange : SourceRange := { start := lspPos, stop := lspPos }
+  let lspEndPos := node.endPosition.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
+  let nodeRange : SourceRange := match position, lspEndPos with
+    | some start, some stop => { start, stop }
+    | some start, none => { start, stop := start }
+    | _, _ => { start := lspPos, stop := lspPos }
   let mut nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
   if node.extraMetadata.any (·.1 == "hasDefinitionError") then
     nodeDiagnostics := nodeDiagnostics.push {
@@ -218,7 +231,7 @@ def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx 
       message := "Definition contains errors"
     }
   return { id := node.id, content := .plain exprStr, kind := node.kind,
-           position := lspPos, edges, parent := node.parent, depth := node.depth,
+           position := lspPos, endPosition := lspEndPos, edges, parent := node.parent, depth := node.depth,
            metadata := Json.mkObj (baseMetadata ++ bindingMetadata ++ extraMetadata),
            diagnostics := nodeDiagnostics }
 
@@ -228,21 +241,22 @@ def isEffectfulTree (infoTree : InfoTree) : Bool :=
 def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (text : FileMap)
     (fileUri : String := "") (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
   let rules ← registry.getRules
-  let (terms, rawPositions) := collectTermsAndPositions infoTree
+  -- Single traversal to collect terms, positions, and binders
+  let (terms, rawPositions, binderCache) := collectTermsPositionsAndBinders infoTree text
   let allPositions := rawPositions.map fun (e, start, endOff) =>
     { expr := e, startOffset := start, endOffset := endOff : ExprPosition }
   let some term := findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·)
     | return none
-
-  let binderCache := buildBinderCache infoTree text
   let nav : NavigationContext := { binderCache, fileUri }
 
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := term.ctx.toPPContext lctx
   let (nodes, definitionType) ← term.ctx.runMetaM lctx do
     let nodes ← analyze term.termInfo.expr lctx ppCtx nav allPositions
-    let ty ← Meta.inferType term.termInfo.expr
-    let tyStr ← ppExprStr ppCtx ty
+    -- Use expectedType from TermInfo when available to avoid Meta.inferType
+    let tyStr ← match term.termInfo.expectedType? with
+      | some ty => ppExprStr ppCtx ty
+      | none => ppExprStr ppCtx (← Meta.inferType term.termInfo.expr)
     return (nodes, some (RichText.plain tyStr))
 
   if nodes.isEmpty then return none
