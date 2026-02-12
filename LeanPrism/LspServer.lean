@@ -22,18 +22,6 @@ namespace LeanPrism
 /-- Cached cursor position for rebroadcasting after edits. -/
 initialize lastCursorRef : IO.Ref (Option (String × Lsp.Position)) ← IO.mkRef none
 
-/-! ## RPC Types -/
-
-structure GetProofDagParams where
-  textDocument : TextDocumentIdentifier
-  position     : Lsp.Position
-  deriving FromJson, ToJson
-
-structure GetProofDagResult where
-  dag : GenericDag
-  version  : Nat := 5
-  deriving FromJson, ToJson
-
 /-! ## RPC Handler -/
 
 /-- Convert InteractiveDiagnostic to our DiagnosticInfo format.
@@ -56,7 +44,7 @@ def collectAllDiagnostics (doc : EditableDocument) : IO DiagnosticsArray := do
     (diag.range, info)
 
 /-- Compute DAG from a snapshot using the shared Generator dispatch. -/
-def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
+def computeGraph (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
   let ctx : DagContext := { fileMap := doc.meta.text, fileUri := uri }
@@ -64,26 +52,21 @@ def computeDag (snap : Snapshot) (position : Lsp.Position) : RequestM (Option Ge
   Generator.computeDag snap.infoTree position ctx diagnostics
 
 @[server_rpc_method]
-def getProofDag (params : GetProofDagParams) : RequestM (RequestTask GetProofDagResult) := do
+def getGraphHandler (params : Lsp.TextDocumentPositionParams) : RequestM (RequestTask GenericDag) := do
   RequestM.withWaitFindSnapAtPos params.position fun snap => do
-    match ← computeDag snap params.position with
-    | some dag => return { dag }
-    | none => return { dag := { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } }
+    match ← computeGraph snap params.position with
+    | some dag => return dag
+    | none => throw (RequestError.internalError s!"No graph at position {params.position}")
 
 builtin_initialize
   Lean.Server.registerBuiltinRpcProcedure
-    `LeanPrism.getProofDag GetProofDagParams GetProofDagResult getProofDag
+    `LeanPrism.getCompleteProofDag Lsp.TextDocumentPositionParams GenericDag getGraphHandler
 
 /-! ## DAG Broadcasting
 
 Chain onto textDocument/hover to compute and broadcast DAG to TUI clients.
 This uses the same worker that already has elaboration cached, avoiding redundant work.
 -/
-
-/-- Broadcast DAG to TUI server. -/
-def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)
-    (dag : Option GenericDag) : IO Unit :=
-  srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
 
 /-- Compute and broadcast proof DAG at the given cursor position.
 
@@ -115,8 +98,8 @@ def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Un
 
   -- Compute and broadcast DAG using cached elaboration
   RequestM.withWaitFindSnapAtPos position fun snap => do
-    let dag ← computeDag snap position
-    broadcastDag srv uri position dag
+    let dag ← computeGraph snap position
+    srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/hover" Lsp.HoverParams (Option Lsp.Hover)
@@ -152,8 +135,8 @@ def rebroadcastAtLastPosition : RequestM (RequestTask Unit) := do
   if doc.meta.uri != uri then return .pure ()
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
   RequestM.withWaitFindSnapAtPos position fun snap => do
-    let dag ← computeDag snap position
-    broadcastDag srv uri position dag
+    let dag ← computeGraph snap position
+    srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/documentColor"
