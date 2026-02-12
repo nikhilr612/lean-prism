@@ -24,8 +24,7 @@ initialize lastCursorRef : IO.Ref (Option (String × Lsp.Position)) ← IO.mkRef
 
 /-! ## RPC Handler -/
 
-/-- Convert InteractiveDiagnostic to our DiagnosticInfo format.
-    Uses `toDiagnostic` to strip interactive elements from the message. -/
+/--  Uses `toDiagnostic` to strip interactive elements from the message. -/
 def convertDiagnostic (diag : Widget.InteractiveDiagnostic) : LeanPrism.DiagnosticInfo :=
   let plainDiag := diag.toDiagnostic
   let sev : LeanPrism.DiagnosticSeverity := match diag.severity? with
@@ -34,9 +33,7 @@ def convertDiagnostic (diag : Widget.InteractiveDiagnostic) : LeanPrism.Diagnost
     | _ => .info
   { message := plainDiag.message, severity := sev }
 
-/-- Get all diagnostics from the document's accumulated diagnostics.
-    In Lean 4.28, the FileWorker accumulates all diagnostics in `diagnosticsRef`
-    regardless of which snapshot they originate from. -/
+/-- Get all diagnostics from the document's accumulated diagnostics. -/
 def collectAllDiagnostics (doc : EditableDocument) : IO DiagnosticsArray := do
   let interactiveDiags ← doc.diagnosticsRef.get
   return interactiveDiags.map fun diag =>
@@ -62,16 +59,7 @@ builtin_initialize
   Lean.Server.registerBuiltinRpcProcedure
     `LeanPrism.getCompleteProofDag Lsp.TextDocumentPositionParams GenericDag getGraphHandler
 
-/-! ## DAG Broadcasting
-
-Chain onto textDocument/hover to compute and broadcast DAG to TUI clients.
-This uses the same worker that already has elaboration cached, avoiding redundant work.
--/
-
-/-- Compute and broadcast proof DAG at the given cursor position.
-
-Emits `FileFocused` on every call because Lean's server architecture doesn't support
-custom notification handlers (they're hardcoded in FileWorker.lean). -/
+/-- Compute and broadcast proof DAG at the given cursor position. -/
 def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Unit) := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
@@ -79,7 +67,6 @@ def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Un
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   -- Broadcast file focus notification (allows TUI to immediately switch files)
-  -- This is emitted on every hover since we can't hook into textDocument/didFocus
   srv.broadcast (.fileFocused (uri := uri) (focused := true))
 
   -- Broadcast cursor position immediately
