@@ -19,42 +19,8 @@ deriving instance FromJson for Lsp.DocumentHighlight
 
 namespace LeanPrism
 
-/-! ## Cursor State -/
-
 /-- Cached cursor position for rebroadcasting after edits. -/
 initialize lastCursorRef : IO.Ref (Option (String × Lsp.Position)) ← IO.mkRef none
-
-/-! ## Server Request Emitter for Navigation -/
-
-/-- Type alias for server request emitter function. -/
-abbrev ServerRequestEmitterFn := String → Json → BaseIO (ServerTask (ServerRequestResponse Json))
-
-/-- Global reference to the server request emitter (captured from RequestM context). -/
-initialize serverRequestEmitterRef : IO.Ref (Option ServerRequestEmitterFn) ← IO.mkRef none
-
-/-- ShowDocumentParams for window/showDocument request. -/
-structure ShowDocumentParams where
-  uri : String
-  external : Option Bool := none
-  takeFocus : Option Bool := some true
-  selection : Option Lsp.Range := none
-  deriving ToJson, FromJson
-
-/-- Send a showDocument request to the editor. -/
-def sendShowDocument (uri : String) (line : Nat) (character : Nat) : IO Unit := do
-  match ← serverRequestEmitterRef.get with
-  | some emitter =>
-    let range : Lsp.Range := {
-      start := { line := line, character := character }
-      «end» := { line := line, character := character }
-    }
-    let params : ShowDocumentParams := {
-      uri := uri
-      takeFocus := some true
-      selection := some range
-    }
-    let _ ← emitter "window/showDocument" (toJson params)
-  | none => pure ()
 
 /-! ## RPC Types -/
 
@@ -119,32 +85,14 @@ def broadcastDag (srv : TcpServer) (uri : String) (position : Lsp.Position)
     (dag : Option GenericDag) : IO Unit :=
   srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
 
-/-- Rebroadcast proof DAG at cached cursor position after document changes. -/
-def rebroadcastProofDag : RequestM (RequestTask Unit) := do
-  let some (uri, position) ← lastCursorRef.get | return .pure ()
-  let doc ← RequestM.readDoc
-  if doc.meta.uri != uri then return .pure ()
-  let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
+/-- Compute and broadcast proof DAG at the given cursor position.
 
-  RequestM.withWaitFindSnapAtPos position fun snap => do
-    let dag ← computeDag snap position
-    broadcastDag srv uri position dag
-
-/-- Compute and broadcast proof DAG when hover request is received.
-
-Note: We emit `FileFocused` here because Lean's server architecture doesn't support
-custom notification handlers (they're hardcoded in FileWorker.lean). Some editors
-send `textDocument/didFocus` when switching tabs, but we can't register a handler
-for it. Instead, we emit `FileFocused` on every hover request, which effectively
-signals file focus whenever the user interacts with a file. -/
+Emits `FileFocused` on every call because Lean's server architecture doesn't support
+custom notification handlers (they're hardcoded in FileWorker.lean). -/
 def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Unit) := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
-
-  -- Cache cursor position for rebroadcast after edits
   lastCursorRef.set (some (uri, position))
-
-  -- Ensure TCP server is running and get reference
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   -- Broadcast file focus notification (allows TUI to immediately switch files)
@@ -155,11 +103,15 @@ def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Un
   let cursorInfo : EditorCursorPosition := { uri, position, method := "hover" }
   srv.broadcast (.cursor (uri := cursorInfo.uri) (position := cursorInfo.position) (method := cursorInfo.method))
 
-  if (← serverRequestEmitterRef.get).isNone then
-    let ctx ← read
-    serverRequestEmitterRef.set (some ctx.serverRequestEmitter)
-    setNavigateHandler fun navUri navPos => do
-      sendShowDocument navUri navPos.line navPos.character
+  let emitter := (← read).serverRequestEmitter
+  setNavigateHandler fun navUri navPos => do
+    let pos : Lsp.Position := { line := navPos.line, character := navPos.character }
+    let range : Lsp.Range := { start := pos, «end» := pos }
+    let params := Json.mkObj [
+      ("uri", toJson navUri),
+      ("takeFocus", toJson true),
+      ("selection", toJson range)]
+    let _ ← emitter "window/showDocument" params
 
   -- Compute and broadcast DAG using cached elaboration
   RequestM.withWaitFindSnapAtPos position fun snap => do
@@ -193,13 +145,21 @@ builtin_initialize
       let _ ← broadcastGraphAtPosition params.position
       return prevTask
 
-/-- Chain onto documentColor request to rebroadcast after edits.
-This request is sent by the editor after document changes. -/
+/-- Rebroadcast proof DAG at cached cursor position after document changes. -/
+def rebroadcastAtLastPosition : RequestM (RequestTask Unit) := do
+  let some (uri, position) ← lastCursorRef.get | return .pure ()
+  let doc ← RequestM.readDoc
+  if doc.meta.uri != uri then return .pure ()
+  let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
+  RequestM.withWaitFindSnapAtPos position fun snap => do
+    let dag ← computeDag snap position
+    broadcastDag srv uri position dag
+
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/documentColor"
     Lsp.DocumentColorParams (Array Lsp.ColorInformation)
     fun _ prevTask => do
-      let _ ← rebroadcastProofDag
+      let _ ← rebroadcastAtLastPosition
       return prevTask
 
 end LeanPrism
