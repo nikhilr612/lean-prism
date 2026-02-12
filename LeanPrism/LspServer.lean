@@ -14,6 +14,9 @@ open LeanPrism (ensureTuiServer)
 open LeanPrism.Generator (DagContext)
 open LeanPrism.SemanticTableau (DiagnosticsArray)
 
+deriving instance FromJson for Lsp.DocumentHighlightKind
+deriving instance FromJson for Lsp.DocumentHighlight
+
 namespace LeanPrism
 
 /-! ## Cursor State -/
@@ -134,10 +137,9 @@ custom notification handlers (they're hardcoded in FileWorker.lean). Some editor
 send `textDocument/didFocus` when switching tabs, but we can't register a handler
 for it. Instead, we emit `FileFocused` on every hover request, which effectively
 signals file focus whenever the user interacts with a file. -/
-def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask Unit) := do
+def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Unit) := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
-  let position := params.position
 
   -- Cache cursor position for rebroadcast after edits
   lastCursorRef.set (some (uri, position))
@@ -167,7 +169,28 @@ def broadcastProofDagOnHover (params : Lsp.HoverParams) : RequestM (RequestTask 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/hover" Lsp.HoverParams (Option Lsp.Hover)
     fun params prevTask => do
-      let _ ← broadcastProofDagOnHover params
+      let _ ← broadcastGraphAtPosition params.position
+      return prevTask
+
+builtin_initialize
+  Lean.Server.chainLspRequestHandler "textDocument/documentHighlight"
+    Lsp.DocumentHighlightParams Lsp.DocumentHighlightResult
+    fun params prevTask => do
+      let _ ← broadcastGraphAtPosition params.position
+      return prevTask
+
+builtin_initialize
+  Lean.Server.chainLspRequestHandler "$/lean/plainGoal"
+    Lsp.PlainGoalParams (Option Lsp.PlainGoal)
+    fun params prevTask => do
+      let _ ← broadcastGraphAtPosition params.position
+      return prevTask
+
+builtin_initialize
+  Lean.Server.chainLspRequestHandler "$/lean/plainTermGoal"
+    Lsp.PlainTermGoalParams (Option Lsp.PlainTermGoal)
+    fun params prevTask => do
+      let _ ← broadcastGraphAtPosition params.position
       return prevTask
 
 /-- Chain onto documentColor request to rebroadcast after edits.
@@ -175,13 +198,6 @@ This request is sent by the editor after document changes. -/
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/documentColor"
     Lsp.DocumentColorParams (Array Lsp.ColorInformation)
-    fun _ prevTask => do
-      let _ ← rebroadcastProofDag
-      return prevTask
-
-builtin_initialize
-  Lean.Server.chainLspRequestHandler "$/lean/plainGoal"
-    Lsp.PlainGoalParams (Option Lsp.PlainGoal)
     fun _ prevTask => do
       let _ ← rebroadcastProofDag
       return prevTask
