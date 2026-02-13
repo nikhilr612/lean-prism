@@ -49,9 +49,16 @@ where
     stx.getNumArgs == 2 && stx[0].isToken "by" && stx[1].getNumArgs == 1 && stx[1][0].isMissing
 
 structure ParsedGoal where
-  obligation : LeanPrism.ProofObligation
   mvarId : MVarId
+  type : LeanPrism.RichText
+  username : Option String := none
+  goalId : String
+  hypotheses : Array LeanPrism.ProofContextHypothesis := #[]
+  navigationLocations : Option LeanPrism.PreresolvedNavigationTargets := none
   deriving Inhabited
+
+def ParsedGoal.toGoalState (g : ParsedGoal) : LeanPrism.GoalState :=
+  { type := g.type, username := g.username, id := g.goalId }
 
 instance : BEq ParsedGoal where beq g1 g2 := g1.mvarId == g2.mvarId
 instance : Hashable ParsedGoal where hash g := hash g.mvarId
@@ -68,6 +75,11 @@ structure ParsedStep where
 structure ParseResult where
   steps    : List ParsedStep
   allGoals : Std.HashSet ParsedGoal
+
+structure GoalChange where
+  hypothesisDependencies : List String
+  goalBefore             : ParsedGoal
+  goalsAfter             : List ParsedGoal
 
 def findUsedHypotheses (goalId : MVarId) (goalDecl : MetavarDecl) (mctxAfter : MetavarContext) : MetaM (List String) := do
   let some expr := mctxAfter.eAssignment.find? goalId | return []
@@ -113,24 +125,23 @@ def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     let hyp ← formatHypothesis ppCtx hypDecl nav
     return hyp :: acc
   let typeStr ← ppExprStr ppCtx decl.type
-  let username? := match decl.userName with
+  let username := match decl.userName with
     | .anonymous => none
     | name => some (toString name.eraseMacroScopes)
-  let obligation : LeanPrism.ProofObligation := {
+  return some {
+    mvarId := id
     type := LeanPrism.RichText.plain typeStr
-    username := username?
-    id := id.name.toString
-    navigationLocations := none
+    username
+    goalId := id.name.toString
     hypotheses := hyps.toArray
   }
-  return some { obligation, mvarId := id }
 
 def filterUnassignedGoals (goals : List MVarId) (mctx : MetavarContext) : List MVarId :=
   goals.filter fun id =>
     (mctx.findDecl? id).isSome && !mctx.eAssignment.contains id && !mctx.dAssignment.contains id
 
 def computeGoalChanges (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.TacticInfo)
-    : MetaM (List (List String × ParsedGoal × List ParsedGoal)) := do
+    : MetaM (List GoalChange) := do
   let goalMVars := tInfo.goalsBefore ++ tInfo.goalsAfter
   let ppCtx := { ctx with mctx := tInfo.mctxAfter }
   let goalsBefore := filterUnassignedGoals goalMVars tInfo.mctxBefore
@@ -149,7 +160,7 @@ def computeGoalChanges (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.
     let some goalBefore ← formatGoal ppCtx goalBefore nav | return none
     let goalsAfter ← (uniqueAfter.filter assignedMVars.contains).filterMapM fun id =>
       formatGoal ppCtx id nav
-    return some (hypothesisDependencies, goalBefore, goalsAfter)
+    return some { hypothesisDependencies, goalBefore, goalsAfter }
 
 def formatRewriteSteps (stx : Syntax) (steps : List ParsedStep) : List ParsedStep :=
   match stx with
@@ -190,12 +201,13 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
       return { steps := [noOpStep] ++ acc.steps, allGoals := acc.allGoals.insert goalBefore }
     | none => return acc
 
-  let currentGoals := changes.flatMap fun (_, goalBefore, goalsAfter) => goalBefore :: goalsAfter
+  let currentGoals := changes.flatMap fun c => c.goalBefore :: c.goalsAfter
   let allGoals := acc.allGoals.insertMany currentGoals
   let existingGoals := steps.map (·.goalBefore)
-  let newSteps := changes.filterMap fun (hypothesisDependencies, goalBefore, goalsAfter) =>
-    if existingGoals.elem goalBefore then none
-    else some { tacticString, goalBefore, goalsAfter, hypothesisDependencies, position }
+  let newSteps := changes.filterMap fun c =>
+    if existingGoals.elem c.goalBefore then none
+    else some { tacticString, goalBefore := c.goalBefore, goalsAfter := c.goalsAfter,
+                hypothesisDependencies := c.hypothesisDependencies, position }
   return { steps := newSteps ++ steps, allGoals }
 
 partial def visitNode (pctx : ParserContext) (ctx : ContextInfo) (info : Info) (results : List (Option ParseResult))

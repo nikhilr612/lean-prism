@@ -107,11 +107,9 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     return result
 
   let nodes : Array GraphNode := stepsArray.mapIdx fun idx step =>
-    let goalBefore := step.goalBefore.obligation
-    let goalAfter := step.goalAfter.map (·.obligation)
-    let hypsBefore := (step.goalBefore.obligation.hypotheses.filter (·.name.isDisplayableName))
+    let hypsBefore := step.goalBefore.hypotheses.filter (·.name.isDisplayableName)
     let hypsAfter := match step.goalAfter with
-      | some g => (g.obligation.hypotheses.filter (·.name.isDisplayableName))
+      | some g => g.hypotheses.filter (·.name.isDisplayableName)
       | none => hypsBefore
 
     let hypIdsBefore : Std.HashSet String := Std.HashSet.ofArray (hypsBefore.map (·.id))
@@ -123,12 +121,12 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
           result := result.push i
       return result
 
-    let goalsAfterArray := match goalAfter with
-      | some g => #[g]
+    let goalsAfter := match step.goalAfter with
+      | some g => #[g.toGoalState]
       | none => #[]
 
-    let rawStateBefore : TacticProofState := { goals := #[goalBefore], hypotheses := hypsBefore }
-    let rawStateAfter : TacticProofState := { goals := goalsAfterArray, hypotheses := hypsAfter }
+    let rawStateBefore : TacticProofState := { goals := #[step.goalBefore.toGoalState], hypotheses := hypsBefore }
+    let rawStateAfter : TacticProofState := { goals := goalsAfter, hypotheses := hypsAfter }
     let proofState := TacticProofState.diff rawStateBefore rawStateAfter
 
     let childIds := (childrenOf[idx]?.getD []).toArray
@@ -173,9 +171,9 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
           bestPos := pos
     return best
 
-  let initialGoalType := stepsArray[0]?.map (·.goalBefore.obligation.type)
+  let initialGoalType := stepsArray[0]?.map (·.goalBefore.type)
   let initialHypotheses : Array LocalBinding := stepsArray[0]?.map (fun step =>
-    step.goalBefore.obligation.hypotheses.filterMap fun h =>
+    step.goalBefore.hypotheses.filterMap fun h =>
       if h.name.isEmpty || h.isProofTerm then none
       else some {
         name := h.name

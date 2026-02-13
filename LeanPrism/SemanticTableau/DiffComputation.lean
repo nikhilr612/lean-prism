@@ -18,16 +18,14 @@ structure ProofContextHypothesis where
   navigationLocations : Option PreresolvedNavigationTargets := none
   deriving Inhabited, ToJson, FromJson
 
-structure ProofObligation where
+structure GoalState where
   type : RichText
   username : Option String := none
   id : String
-  navigationLocations : Option PreresolvedNavigationTargets := none
-  hypotheses : Array ProofContextHypothesis := #[]
   deriving Inhabited, ToJson, FromJson
 
 structure TacticProofState where
-  goals : Array ProofObligation := #[]
+  goals : Array GoalState := #[]
   hypotheses : Array ProofContextHypothesis := #[]
   deriving Inhabited, ToJson, FromJson
 
