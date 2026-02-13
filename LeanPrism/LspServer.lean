@@ -4,13 +4,14 @@ import Lean.Server.Watchdog
 import Lean.Server.Requests
 import Lean.Widget.InteractiveDiagnostic
 import LeanPrism.Protocol
+import LeanPrism.GraphError
 import LeanPrism.TcpServer
 import LeanPrism.Generator
 import LeanPrism.SemanticTableau.Builder
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
-open LeanPrism (ensureTuiServer)
+open LeanPrism (ensureTuiServer GraphError)
 open LeanPrism.Generator (DagContext)
 open LeanPrism.SemanticTableau (DiagnosticsArray)
 
@@ -21,8 +22,6 @@ namespace LeanPrism
 
 /-- Cached cursor position for rebroadcasting after edits. -/
 initialize lastCursorRef : IO.Ref (Option (String × Lsp.Position)) ← IO.mkRef none
-
-/-! ## RPC Handler -/
 
 /--  Uses `toDiagnostic` to strip interactive elements from the message. -/
 def convertDiagnostic (diag : Widget.InteractiveDiagnostic) : LeanPrism.DiagnosticInfo :=
@@ -40,20 +39,23 @@ def collectAllDiagnostics (doc : EditableDocument) : IO DiagnosticsArray := do
     let info := convertDiagnostic diag
     (diag.range, info)
 
-/-- Compute DAG from a snapshot using the shared Generator dispatch. -/
-def computeGraph (snap : Snapshot) (position : Lsp.Position) : RequestM (Option GenericDag) := do
+def computeGraph (snap : Snapshot) (position : Lsp.Position) : RequestM (Except GraphError GenericDag) := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
   let ctx : DagContext := { fileMap := doc.meta.text, fileUri := uri }
   let diagnostics ← collectAllDiagnostics doc
-  Generator.computeDag snap.infoTree position ctx diagnostics
+  -- Extract ContextInfo from the snapshot's InfoTree to run MetaM
+  let ci? := snap.infoTree.foldInfo (init := none) fun ctx _ _ => some ctx
+  match ci? with
+  | some ci => ci.runMetaM {} (Generator.computeDag snap.infoTree position ctx diagnostics)
+  | none => return .error .noTreesAvailable
 
 @[server_rpc_method]
 def getGraphHandler (params : Lsp.TextDocumentPositionParams) : RequestM (RequestTask GenericDag) := do
   RequestM.withWaitFindSnapAtPos params.position fun snap => do
     match ← computeGraph snap params.position with
-    | some dag => return dag
-    | none => throw (RequestError.internalError s!"No graph at position {params.position}")
+    | .ok dag => return dag
+    | .error e => throw (RequestError.internalError (toString e))
 
 builtin_initialize
   Lean.Server.registerBuiltinRpcProcedure
@@ -85,8 +87,9 @@ def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Un
 
   -- Compute and broadcast DAG using cached elaboration
   RequestM.withWaitFindSnapAtPos position fun snap => do
-    let dag ← computeGraph snap position
-    srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
+    match ← computeGraph snap position with
+    | .ok dag => srv.broadcast (.dag (uri := uri) (position := position) (dag := some dag))
+    | .error e => srv.broadcast (.error (error := toString e))
 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/hover" Lsp.HoverParams (Option Lsp.Hover)
@@ -115,15 +118,15 @@ builtin_initialize
       let _ ← broadcastGraphAtPosition params.position
       return prevTask
 
-/-- Rebroadcast proof DAG at cached cursor position after document changes. -/
 def rebroadcastAtLastPosition : RequestM (RequestTask Unit) := do
   let some (uri, position) ← lastCursorRef.get | return .pure ()
   let doc ← RequestM.readDoc
   if doc.meta.uri != uri then return .pure ()
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
   RequestM.withWaitFindSnapAtPos position fun snap => do
-    let dag ← computeGraph snap position
-    srv.broadcast (.dag (uri := uri) (position := position) (dag := dag))
+    match ← computeGraph snap position with
+    | .ok dag => srv.broadcast (.dag (uri := uri) (position := position) (dag := some dag))
+    | .error e => srv.broadcast (.error (error := toString e))
 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/documentColor"

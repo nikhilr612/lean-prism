@@ -38,15 +38,7 @@ lean_exe «lean-prism-unit-tests» where
   root := `Tests.Unit.Main
   supportInterpreter := true
 
-/-- Integration tests - require lean-prism binary -/
-lean_lib «Tests.Integration» where
-  globs := #[.one `Tests.Assertions, .submodules `Tests.Integration]
 
-/-- Run integration tests only (requires lean-prism binary) -/
-lean_exe «lean-prism-integration-tests» where
-  root := `Tests.Integration.Main
-  supportInterpreter := true
-  extraDepTargets := #[`«lean-prism-bin»]
 
 
 

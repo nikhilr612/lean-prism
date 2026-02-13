@@ -2,6 +2,7 @@ import Lean
 import Lean.Meta.Basic
 import LeanPrism.Protocol
 import LeanPrism.Graph
+import LeanPrism.GraphError
 import LeanPrism.SearchExpression
 import LeanPrism.Logging
 import LeanPrism.NameUtils
@@ -9,11 +10,10 @@ import LeanPrism.DataFlow.Types
 import LeanPrism.SemanticTableau.Builder
 
 open Lean Elab Server Meta
-open LeanPrism (getBlockNameFromContext getBlockKind)
+open LeanPrism (getBlockNameFromContext getBlockKind GraphError)
 open LeanPrism.SearchExpression (CollectedTerm DagContext BinderCache collectTermsPositionsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
 open LeanPrism.DataFlow
 open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
-open LeanPrism.SemanticTableau.InfoTreeParser (SourceRange)
 
 namespace LeanPrism.DataFlow
 
@@ -83,43 +83,38 @@ structure PrettyPrintedNode where
   deriving Inhabited
 
 def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : TraversedNode)
-    (nav : SearchExpression.NavigationContext) : IO PrettyPrintedNode := do
-  let (content, expectedType, nodeBindings) ← term.ctx.runMetaM baseLctx do
-    let (extLctx, fvars) ← extendContext baseLctx t.binders
-    let substExpr := if t.binders.isEmpty then t.node.expr else t.node.expr.instantiate fvars.reverse
-    -- Extract pattern from original syntax if available
-    let armPattern? : Option String := t.node.patternSyntax.bind fun stx =>
-      match stx.getSubstring? (withLeading := false) (withTrailing := false) with
-      | some ss => some ss.toString.trimAscii.toString
-      | none => none
-    let (exprToPrint, bindingsLctx) ← match t.node.kind with
-      | .branch _ =>
-        if substExpr.isLambda then
-          Meta.withLCtx extLctx {} do
-            lambdaTelescope substExpr fun _ body => return (body, ← getLCtx)
-        else
-          pure (substExpr, extLctx)
-      | _ => pure (substExpr, extLctx)
-    let printLctx := bindingsLctx.sanitizeNames.run' { options := {} }
-    let content ← match armPattern? with
-      | some pattern => pure pattern
-      | none => ppExprStr (term.ctx.toPPContext printLctx) exprToPrint
-    -- Use expectedType from TermInfo when available; skip inference when none
-    let expectedType ← match term.termInfo.expectedType? with
-      | some ty => forallBoundedTelescope ty (some 1) fun _ body => do
-          let lctx := (← getLCtx).sanitizeNames.run' { options := {} }
-          ppExprStr (term.ctx.toPPContext lctx) body
-      | none => pure ""
-    -- Format bindings for this node's local context (includes lambda-bound vars for branches)
-    let bindings ← formatBindings (term.ctx.toPPContext printLctx) printLctx nav
-    return (content, expectedType, bindings)
+    (nav : SearchExpression.NavigationContext) : MetaM PrettyPrintedNode := do
+  let (extLctx, fvars) ← extendContext baseLctx t.binders
+  let substExpr := if t.binders.isEmpty then t.node.expr else t.node.expr.instantiate fvars.reverse
+  let armPattern? : Option String := t.node.patternSyntax.bind fun stx =>
+    match stx.getSubstring? (withLeading := false) (withTrailing := false) with
+    | some ss => some ss.toString.trimAscii.toString
+    | none => none
+  let (exprToPrint, bindingsLctx) ← match t.node.kind with
+    | .branch _ =>
+      if substExpr.isLambda then
+        Meta.withLCtx extLctx {} do
+          lambdaTelescope substExpr fun _ body => return (body, ← getLCtx)
+      else
+        pure (substExpr, extLctx)
+    | _ => pure (substExpr, extLctx)
+  let printLctx := bindingsLctx.sanitizeNames.run' { options := {} }
+  let content ← match armPattern? with
+    | some pattern => pure pattern
+    | none => ppExprStr (term.ctx.toPPContext printLctx) exprToPrint
+  let expectedType ← match term.termInfo.expectedType? with
+    | some ty => forallBoundedTelescope ty (some 1) fun _ body => do
+        let lctx := (← getLCtx).sanitizeNames.run' { options := {} }
+        ppExprStr (term.ctx.toPPContext lctx) body
+    | none => pure ""
+  let bindings ← formatBindings (term.ctx.toPPContext printLctx) printLctx nav
 
   return { kind := t.node.kind, content,
            position := t.sourcePos.map Prod.fst,
            endPosition := t.sourcePos.bind Prod.snd,
            parentIdx := t.parentIdx,
            edgeStrength := t.node.edgeStrength, expectedType, isComplete := isCompleteExpr t.node.expr,
-           bindings := nodeBindings, displayExpr := t.node.expr }
+           bindings, displayExpr := t.node.expr }
 
 def buildChildrenMap (nodes : Array PrettyPrintedNode) : Std.HashMap Nat (Array (Nat × Nat)) :=
   nodes.zipIdx.foldl (init := {}) fun map (node, idx) =>
@@ -139,11 +134,10 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
   -- Convert byte offset to LSP position
   let lspPos := node.position.map (fun off => text.utf8PosToLspPos ⟨off⟩) |>.getD ⟨0, 0⟩
   let lspEndPos := node.endPosition.map (fun off => text.utf8PosToLspPos ⟨off⟩)
-  -- Extract diagnostics for this node's source range
-  let nodeRange : SourceRange := match node.position, node.endPosition with
-    | some start, some stop => { start := text.utf8PosToLspPos ⟨start⟩, stop := text.utf8PosToLspPos ⟨stop⟩ }
-    | some start, none => let pos := text.utf8PosToLspPos ⟨start⟩; { start := pos, stop := pos }
-    | _, _ => { start := lspPos, stop := lspPos }
+  let nodeRange : Lsp.Range := match node.position, node.endPosition with
+    | some start, some stop => { start := text.utf8PosToLspPos ⟨start⟩, «end» := text.utf8PosToLspPos ⟨stop⟩ }
+    | some start, none => let pos := text.utf8PosToLspPos ⟨start⟩; { start := pos, «end» := pos }
+    | _, _ => { start := lspPos, «end» := lspPos }
   let nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
   { id := idx, content := .plain node.content, kind := s!"{node.kind}", position := lspPos,
     endPosition := lspEndPos,
@@ -159,28 +153,27 @@ def extractInitialContext (bindings : List LocalBinding) : Array LocalBinding :=
     b.bindingKind == .funParam && b.name.isDisplayableName).toArray
 
 def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
-    (ctx : DagContext) (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
+    (ctx : DagContext) (diagnostics : DiagnosticsArray := #[]) : MetaM (Except GraphError GenericDag) := do
 
   let (terms, _, binderCache) := collectTermsPositionsAndBinders infoTree ctx.fileMap
   let rules ← registry.getRules
-  let some term := findOutermostTerm terms ctx.fileMap position (LeanPrism.anyRuleApplies rules ·)
-    | return none
+  match findOutermostTerm terms ctx.fileMap position (LeanPrism.anyRuleApplies rules ·) with
+  | .error e => return .error e
+  | .ok term =>
 
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let nav : SearchExpression.NavigationContext := { binderCache, fileUri := ctx.fileUri }
 
-  let traversalResult ← term.ctx.runMetaM lctx
-    (traverseExpr lctx term.termInfo.expr (some term.termInfo.stx) 0 0 none #[])
-  if traversalResult.isEmpty then return none
+  let traversalResult ← traverseExpr lctx term.termInfo.expr (some term.termInfo.stx) 0 0 none #[]
+  if traversalResult.isEmpty then return Except.error (.emptyTraversal position)
 
   let ppNodes ← traversalResult.toArray.mapM (ppTraversedNode term lctx · nav)
   let childrenMap := buildChildrenMap ppNodes
   let graphNodes := ppNodes.mapIdx (toGraphNode ppNodes childrenMap diagnostics ctx.fileMap)
 
-  -- Extract initial bindings from root node
   let initialBindings := ppNodes[0]?.map (·.bindings) |>.getD []
 
-  return some {
+  return Except.ok {
     displayStyle := .dataflow, nodes := graphNodes, metadata := Json.mkObj [],
     rootNodeId := if graphNodes.isEmpty then none else some 0,
     currentNodeId := findCurrentNodeId graphNodes ctx.fileMap position,

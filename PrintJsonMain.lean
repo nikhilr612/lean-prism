@@ -61,10 +61,13 @@ def main (args : List String) : IO UInt32 := do
     let fileUri ← filePathToUri config.filePath
     let ctx : DagContext := { fileMap := result.fileMap, fileUri }
     let diagnostics ← messageLogToDiagnosticsArray result.messages
-    match ← computeDagFromTrees result.infoTrees config.position ctx diagnostics with
-    | some dag =>
+    let coreCtx : Core.Context := { fileName := config.filePath.toString, fileMap := result.fileMap }
+    let coreState : Core.State := { env := result.env }
+    let (dagResult, _) ← (Meta.MetaM.run' (computeDagFromTrees result.infoTrees config.position ctx diagnostics)).toIO coreCtx coreState
+    match dagResult with
+    | Except.ok dag =>
       IO.println (toJson dag).pretty
       return 0
-    | none =>
-      IO.eprintln s!"No DAG found at position {config.position.line + 1}:{config.position.character + 1}"
+    | Except.error e =>
+      IO.eprintln s!"Error generating DAG: {e}"
       return 1

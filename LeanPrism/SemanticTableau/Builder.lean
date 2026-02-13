@@ -3,7 +3,7 @@ import LeanPrism.Protocol
 import LeanPrism.SemanticTableau.InfoTreeParser
 import LeanPrism.SemanticTableau.DiffComputation
 
-open Lean Elab
+open Lean Elab Server
 
 namespace LeanPrism.SemanticTableau
 
@@ -12,20 +12,18 @@ open LeanPrism.SemanticTableau (TacticProofState.diff)
 open LeanPrism (getBlockName getBlockKind)
 open scoped LeanPrism
 
+def hasTacticInfoAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position) : Bool :=
+  let hoverPos := fileMap.lspPosToUtf8Pos position
+  !(goalsAt? tree fileMap hoverPos).isEmpty
+
 /-- Array of (range, diagnostic info) pairs from diagnosticsRef or MessageLog. -/
 abbrev DiagnosticsArray := Array (Lsp.Range × LeanPrism.DiagnosticInfo)
 
-/-- Check if any error diagnostic overlaps with a source range. -/
-def rangeHasErrorDiagnostics (diagnostics : DiagnosticsArray) (range : SourceRange) : Bool :=
-  diagnostics.any fun (diagRange, info) =>
-    info.severity == .error &&
-    diagRange.start >= range.start && diagRange.start < range.stop
-
 /-- Extract diagnostics that overlap with a given source range. -/
-def extractDiagnosticsForRange (diagnostics : DiagnosticsArray) (range : SourceRange)
+def extractDiagnosticsForRange (diagnostics : DiagnosticsArray) (range : Lsp.Range)
     : Array LeanPrism.DiagnosticInfo :=
   diagnostics.filterMap fun (diagRange, info) =>
-    if diagRange.start >= range.start && diagRange.start < range.stop then
+    if diagRange.start >= range.start && diagRange.start < range.«end» then
       some info
     else
       none
@@ -33,16 +31,11 @@ def extractDiagnosticsForRange (diagnostics : DiagnosticsArray) (range : SourceR
 /-- A single node in the proof DAG: one tactic application producing one goal -/
 structure ExpandedStep where
   tacticString : String
-  position : SourceRange
+  position : Lsp.Range
   goalBefore : ParsedGoal
-  goalAfter : Option ParsedGoal  -- None means goal completed
+  goalAfter : Option ParsedGoal
   hypothesisDependencies : List String
   deriving Inhabited
-
-def ExpandedStep.isNoOp (step : ExpandedStep) : Bool :=
-  match step.goalAfter with
-  | some goalAfter => goalAfter.mvarId == step.goalBefore.mvarId
-  | none => false
 
 /-- Expand steps so each resulting goal gets its own node -/
 def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
@@ -70,28 +63,21 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
   if steps.isEmpty then { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } else
 
   let expandedSteps := expandSteps steps
-  let filteredSteps := expandedSteps.filter fun step =>
-    !step.isNoOp || rangeHasErrorDiagnostics diagnostics step.position
-  let stepsArray := filteredSteps.toArray
+  let stepsArray := expandedSteps.toArray
 
-  -- Map from goal ID to the node that produces it
-  -- Skip no-op nodes where goalAfter == goalBefore to avoid self-references
-  let goalToProducer : Std.HashMap String Nat := Id.run do
-    let mut m : Std.HashMap String Nat := {}
+  let (_, parentOf) : Std.HashMap MVarId Nat × Array (Option Nat) := Id.run do
+    let mut goalToProducer : Std.HashMap MVarId Nat := {}
+    let mut parents : Array (Option Nat) := #[]
     for h : idx in [:stepsArray.size] do
       let step := stepsArray[idx]
+      let parent := goalToProducer.get? step.goalBefore.mvarId
+        |>.filter (· != idx)
+      parents := parents.push parent
       if let some goalAfter := step.goalAfter then
-        -- Only register if this is not a no-op (goal actually changed)
-        if goalAfter.mvarId != step.goalBefore.mvarId then
-          m := m.insert goalAfter.mvarId.name.toString idx
-    return m
+        goalToProducer := goalToProducer.insert goalAfter.mvarId idx
+    return (goalToProducer, parents)
 
-  -- Find parent for each node (the node that produced this node's goalBefore)
-  -- Also filter out self-references as an extra safety check
-  let parentOf : Array (Option Nat) := stepsArray.mapIdx fun idx step =>
-    match goalToProducer.get? step.goalBefore.mvarId.name.toString with
-    | some parentIdx => if parentIdx == idx then none else some parentIdx
-    | none => none
+  let parentOf := parentOf
 
   -- Build children lists
   let childrenOf : Array (List Nat) := Id.run do
@@ -123,9 +109,9 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
   let nodes : Array GraphNode := stepsArray.mapIdx fun idx step =>
     let goalBefore := step.goalBefore.obligation
     let goalAfter := step.goalAfter.map (·.obligation)
-    let hypsBefore := (step.goalBefore.hypotheses.filter (·.name.isDisplayableName)).toArray
+    let hypsBefore := (step.goalBefore.obligation.hypotheses.filter (·.name.isDisplayableName))
     let hypsAfter := match step.goalAfter with
-      | some g => (g.hypotheses.filter (·.name.isDisplayableName)).toArray
+      | some g => (g.obligation.hypotheses.filter (·.name.isDisplayableName))
       | none => hypsBefore
 
     let hypIdsBefore : Std.HashSet String := Std.HashSet.ofArray (hypsBefore.map (·.id))
@@ -189,7 +175,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
 
   let initialGoalType := stepsArray[0]?.map (·.goalBefore.obligation.type)
   let initialHypotheses : Array LocalBinding := stepsArray[0]?.map (fun step =>
-    step.goalBefore.hypotheses.toArray.filterMap fun h =>
+    step.goalBefore.obligation.hypotheses.filterMap fun h =>
       if h.name.isEmpty || h.isProofTerm then none
       else some {
         name := h.name

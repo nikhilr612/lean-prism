@@ -1,5 +1,6 @@
 import Lean
 import LeanPrism.Protocol
+import LeanPrism.GraphError
 
 /-!
 # Expression Search Utilities
@@ -15,8 +16,10 @@ namespace LeanPrism.SearchExpression
 /-! ## Pretty-Printing -/
 
 /-- Pretty-print an expression to a string using the given PPContext. -/
-def ppExprStr (ppCtx : PPContext) (e : Expr) : IO String :=
-  return (← ppExprWithInfos ppCtx e).fmt.pretty
+def ppExprStr (ppCtx : PPContext) (e : Expr) : MetaM String := do
+  Meta.withMCtx ppCtx.mctx do
+    Meta.withLCtx' ppCtx.lctx do
+      return (← Meta.ppExpr e).pretty
 
 /-! ## Term Collection -/
 
@@ -145,21 +148,19 @@ private def positionContains (outer inner : CollectedTerm) : Bool :=
     continuations. We include all terms that start at or before the cursor line.
     Additionally, if the found term is inside a match expression, prefer the match. -/
 def findOutermostTerm (terms : Array CollectedTerm) (text : FileMap) (cursor : Lsp.Position)
-    (ruleApplies : Expr → Bool) : Option CollectedTerm :=
-  -- Include terms where rule applies AND term starts at or before cursor line
+    (ruleApplies : Expr → Bool) : Except GraphError CollectedTerm :=
   let candidates := terms.filter fun term =>
     ruleApplies term.termInfo.expr && startsBeforeCursor term text cursor
   match selectOutermost candidates with
-  | none => none
+  | none => .error (.noTermAtPosition cursor candidates.size)
   | some best =>
-    -- Look for match expressions that positionally contain the best candidate
     let matchCandidates := terms.filter fun term =>
       isMatchLikeExpr term.termInfo.expr &&
       ruleApplies term.termInfo.expr &&
       positionContains term best
     match selectOutermost matchCandidates with
-    | some matchTerm => some matchTerm
-    | none => some best
+    | some matchTerm => .ok matchTerm
+    | none => .ok best
 
 /-! ## Current Node Selection -/
 
@@ -295,7 +296,7 @@ def bindingKindFromDecl (decl : LocalDecl) : BindingKind :=
 
 /-- Format a local declaration to LocalBinding for the protocol. -/
 def formatLocalBinding (ppCtx : PPContext) (decl : LocalDecl)
-    (nav : NavigationContext := {}) : IO LocalBinding := do
+    (nav : NavigationContext := {}) : MetaM LocalBinding := do
   let typeStr ← ppExprStr ppCtx decl.type
   let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
   let navLoc := nav.binderCache.get? decl.fvarId |>.map fun pos =>
@@ -313,7 +314,7 @@ def formatLocalBinding (ppCtx : PPContext) (decl : LocalDecl)
 
 /-- Extract function parameters from LocalContext. -/
 def extractFunctionParams (ppCtx : PPContext) (lctx : LocalContext)
-    (nav : NavigationContext := {}) : IO (Array LocalBinding) :=
+    (nav : NavigationContext := {}) : MetaM (Array LocalBinding) :=
   lctx.foldrM (init := #[]) fun decl acc => do
     if decl.isAuxDecl || decl.isImplementationDetail then return acc
     let binding ← formatLocalBinding ppCtx decl nav

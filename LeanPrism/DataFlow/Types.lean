@@ -99,7 +99,7 @@ def bindingKindOf (decl : LocalDecl) : BindingKind :=
   | _ => .funParam
 
 def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
-    (nav : SearchExpression.NavigationContext) : IO LocalBinding := do
+    (nav : SearchExpression.NavigationContext) : MetaM LocalBinding := do
   let typeStr ← ppExprStr ppCtx decl.type
   let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
   let navLoc := nav.binderCache.get? decl.fvarId |>.map fun pos =>
@@ -116,7 +116,7 @@ def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
   }
 
 def formatBindings (ppCtx : PPContext) (lctx : LocalContext)
-    (nav : SearchExpression.NavigationContext) : IO (List LocalBinding) :=
+    (nav : SearchExpression.NavigationContext) : MetaM (List LocalBinding) :=
   lctx.foldrM (init := []) fun decl acc => do
     if !LocalDecl.isDisplayable decl then return acc
     return (← formatBinding ppCtx decl nav) :: acc

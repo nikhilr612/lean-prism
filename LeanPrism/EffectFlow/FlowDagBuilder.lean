@@ -2,6 +2,7 @@ import Lean
 import Lean.Util.Sorry
 import Lean.Meta.Basic
 import LeanPrism.Protocol
+import LeanPrism.GraphError
 import LeanPrism.SearchExpression
 import LeanPrism.NameUtils
 import LeanPrism.EffectFlow.EffectNodeTypes
@@ -11,16 +12,15 @@ import LeanPrism.SemanticTableau.Builder
 import LeanPrism.SemanticTableau.DiffComputation
 
 open Lean Meta Elab Server
-open LeanPrism (getBlockNameFromContext getBlockKind)
+open LeanPrism (getBlockNameFromContext getBlockKind GraphError)
 open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsPositionsAndBinders findOutermostTerm extractFunctionParams ppExprStr NavigationContext formatLocalBinding)
 open LeanPrism.EffectFlow
 open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange diffRichText)
-open LeanPrism.SemanticTableau.InfoTreeParser (SourceRange)
 
 namespace LeanPrism.EffectFlow
 
 def formatBindingsForNode (lctx : LocalContext) (ppCtx : PPContext)
-    (nav : NavigationContext) : IO (Array LocalBinding) :=
+    (nav : NavigationContext) : MetaM (Array LocalBinding) :=
   lctx.foldrM (init := #[]) fun decl acc => do
     if LocalDecl.isDisplayable decl then
       return #[← formatLocalBinding ppCtx decl nav] ++ acc
@@ -194,13 +194,13 @@ def diffBindingsByKey (parent child : Array LocalBinding) : Array LocalBinding :
     else some { b with type := b.type.withDiff .removed }
   updated ++ removed
 
-def ppDeferredEffect (ppCtx : PPContext) (eff : DeferredEffect) : IO EffectValue := do
+def ppDeferredEffect (ppCtx : PPContext) (eff : DeferredEffect) : MetaM EffectValue := do
   let effPpCtx := { ppCtx with lctx := eff.lctx }
   let valueStr ← ppExprStr effPpCtx eff.expr
   pure { kind := eff.kind, value := valueStr }
 
 def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx : PPContext)
-    (text : FileMap) (diagnostics : DiagnosticsArray := #[]) : IO GraphNode := do
+    (text : FileMap) (diagnostics : DiagnosticsArray := #[]) : MetaM GraphNode := do
   let nodePpCtx := { ppCtx with lctx := node.lctx }
   let exprStr ← match node.position, node.endPosition with
     | some startOff, some endOff =>
@@ -238,10 +238,10 @@ def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx 
   let position := node.position.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
   let lspPos := position.getD ⟨0, 0⟩
   let lspEndPos := node.endPosition.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
-  let nodeRange : SourceRange := match position, lspEndPos with
-    | some start, some stop => { start, stop }
-    | some start, none => { start, stop := start }
-    | _, _ => { start := lspPos, stop := lspPos }
+  let nodeRange : Lsp.Range := match position, lspEndPos with
+    | some start, some stop => { start, «end» := stop }
+    | some start, none => { start, «end» := start }
+    | _, _ => { start := lspPos, «end» := lspPos }
   let mut nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
   if node.extraMetadata.any (·.1 == "hasDefinitionError") then
     nodeDiagnostics := nodeDiagnostics.push {
@@ -257,28 +257,26 @@ def isEffectfulTree (infoTree : InfoTree) : Bool :=
   (collectTerms infoTree).any fun t => isMonadicExpr t.termInfo.expr
 
 def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (text : FileMap)
-    (fileUri : String := "") (diagnostics : DiagnosticsArray := #[]) : IO (Option GenericDag) := do
+    (fileUri : String := "") (diagnostics : DiagnosticsArray := #[]) : MetaM (Except GraphError GenericDag) := do
   let rules ← registry.getRules
-  -- Single traversal to collect terms, positions, and binders
   let (terms, _, binderCache) := collectTermsPositionsAndBinders infoTree text
-  let some term := findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·)
-    | return none
+  match findOutermostTerm terms text position (LeanPrism.anyRuleApplies rules ·) with
+  | Except.error e => return Except.error e
+  | Except.ok term =>
   let nav : NavigationContext := { binderCache, fileUri }
 
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := term.ctx.toPPContext lctx
-  let (nodes, definitionType) ← term.ctx.runMetaM lctx do
-    let nodes ← analyze term.termInfo.expr lctx ppCtx nav (some term.termInfo.stx)
-    -- Use expectedType from TermInfo when available to avoid Meta.inferType
-    let tyStr ← match term.termInfo.expectedType? with
-      | some ty => ppExprStr ppCtx ty
-      | none => ppExprStr ppCtx (← Meta.inferType term.termInfo.expr)
-    return (nodes, some (RichText.plain tyStr))
+  let nodes ← analyze term.termInfo.expr lctx ppCtx nav (some term.termInfo.stx)
+  let tyStr ← match term.termInfo.expectedType? with
+    | some ty => ppExprStr ppCtx ty
+    | none => ppExprStr ppCtx (← Meta.inferType term.termInfo.expr)
+  let definitionType := some (RichText.plain tyStr)
 
-  if nodes.isEmpty then return none
+  if nodes.isEmpty then return Except.error (.emptyTraversal position)
 
   let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode nodes node ppCtx text diagnostics
-  return some {
+  return Except.ok {
     displayStyle := .effectflow
     blockName := getBlockNameFromContext term.ctx
     blockKind := getBlockKind infoTree

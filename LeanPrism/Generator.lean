@@ -1,5 +1,6 @@
 import Lean
 import LeanPrism.Protocol
+import LeanPrism.GraphError
 import LeanPrism.Elaboration
 import LeanPrism.DataFlow.Compute
 import LeanPrism.DataFlow.Types
@@ -17,8 +18,9 @@ Shared classification and dispatch for computing a `GenericDag` from an
 -/
 
 open Lean Elab Server
-open LeanPrism.SemanticTableau.InfoTreeParser (parseInfoTree goalsAt? SourceRange)
-open LeanPrism.SemanticTableau (GenericDag.buildProof DiagnosticsArray)
+open LeanPrism (GraphError)
+open LeanPrism.SemanticTableau.InfoTreeParser (parseInfoTree)
+open LeanPrism.SemanticTableau (GenericDag.buildProof DiagnosticsArray hasTacticInfoAtPosition)
 open LeanPrism.Elaboration (ElaborationResult elaborateCode messageLogToDiagnosticsArray)
 
 namespace LeanPrism.Generator
@@ -65,13 +67,6 @@ structure ClassificationResult where
 instance : ToString ClassificationResult where
   toString r := s!"{r.kind} ({r.reason})"
 
-/-- Check if there are TacticInfo nodes at the cursor position.
-    This is the most reliable way to detect if we're in a tactic proof,
-    even when there are elaboration errors. -/
-def hasTacticInfoAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position) : Bool :=
-  let hoverPos := fileMap.lspPosToUtf8Pos position
-  !(goalsAt? tree fileMap hoverPos).isEmpty
-
 /-- Position-aware classification of an InfoTree.
     Returns both the classification and the reason for diagnostics.
     Priority chain (highest to lowest confidence):
@@ -81,7 +76,7 @@ def hasTacticInfoAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Ls
     4. Definition kind (def/abbrev default to dataFlow)
     5. Tree-wide term mode heuristic -/
 def classifyTree (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position)
-    : IO ClassificationResult := do
+    : ClassificationResult := Id.run do
   -- Priority 1: Position-specific TacticInfo (most reliable)
   if hasTacticInfoAtPosition tree fileMap position then
     return { kind := .proof, reason := .tacticInfoAtPosition }
@@ -110,19 +105,19 @@ def classifyTree (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position)
     fallback to dataflow when parsing fails due to elaboration errors.
     If `diagnostics` is provided, they will be attached to nodes. -/
 def computeDag (tree : InfoTree) (position : Lsp.Position)
-    (ctx : DagContext) (diagnostics : SemanticTableau.DiagnosticsArray := #[]) : IO (Option GenericDag) := do
-  let classification ← classifyTree tree ctx.fileMap position
+    (ctx : DagContext) (diagnostics : SemanticTableau.DiagnosticsArray := #[]) : MetaM (Except GraphError GenericDag) := do
+  let classification := classifyTree tree ctx.fileMap position
   match classification.kind with
-  | .proof => do
+  | .proof =>
     let name := LeanPrism.getBlockName tree
     let blockKind := LeanPrism.getBlockKind tree
-    let some r ← parseInfoTree tree ctx.fileMap ctx.fileUri
-      | return some { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
+    match ← parseInfoTree tree ctx.fileMap ctx.fileUri with
+    | .error e => return .error e
+    | .ok r =>
+      if r.steps.isEmpty then
+        return .ok { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
                       blockName := name, blockKind := blockKind }
-    if r.steps.isEmpty then
-      return some { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
-                    blockName := name, blockKind := blockKind }
-    return some (GenericDag.buildProof r.steps position name blockKind diagnostics)
+      return .ok (GenericDag.buildProof r.steps position name blockKind diagnostics)
   | .effectFlow =>
     LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap ctx.fileUri diagnostics
   | .dataFlow =>
@@ -130,20 +125,29 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
 
 /-- Try each tree in order, returning the first successful DAG. -/
 def computeDagFromTrees (trees : PersistentArray InfoTree)
-    (position : Lsp.Position) (ctx : DagContext) (diagnostics : SemanticTableau.DiagnosticsArray := #[]) : IO (Option GenericDag) := do
+    (position : Lsp.Position) (ctx : DagContext) (diagnostics : SemanticTableau.DiagnosticsArray := #[]) : MetaM (Except GraphError GenericDag) := do
+  let mut lastError : Option GraphError := none
   for tree in trees.toList do
-    let dag ← computeDag tree position ctx diagnostics
-    if dag.isSome then return dag
-  return none
+    match ← computeDag tree position ctx diagnostics with
+    | .ok dag => return .ok dag
+    | .error e => lastError := some e
+  match lastError with
+  | some e => return .error e
+  | none => return .error .noTreesAvailable
 
 /-- Elaborate code and compute DAG at a given position. -/
 def elaborateAndComputeDag (code : String) (line col : Nat)
-    (fileName : String := "<input>") : IO (Option GenericDag) := do
+    (fileName : String := "<input>") : IO (Except GraphError GenericDag) := do
   let result ← elaborateCode code fileName
-  if !result.succeeded then return none
+  if !result.succeeded then
+    return .error .elaborationFailed
   let position : Lsp.Position := ⟨line, col⟩
   let ctx : DagContext := { fileMap := result.fileMap, fileUri := s!"file://{fileName}" }
   let diagnostics ← messageLogToDiagnosticsArray result.messages
-  computeDagFromTrees result.infoTrees position ctx diagnostics
+  -- Extract first ContextInfo from trees
+  let some firstTree := result.infoTrees[0]? | return .error .noTreesAvailable
+  let ci? := firstTree.foldInfo (init := none) fun ctx _ _ => some ctx
+  let some ci := ci? | return .error .noTreesAvailable
+  ci.runMetaM {} (computeDagFromTrees result.infoTrees position ctx diagnostics)
 
 end LeanPrism.Generator

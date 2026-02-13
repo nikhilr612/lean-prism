@@ -2,11 +2,13 @@ import Lean
 import Lean.Meta.Basic
 import Lean.Meta.CollectMVars
 import LeanPrism.Protocol
+import LeanPrism.GraphError
 import LeanPrism.SearchExpression
 import LeanPrism.SemanticTableau.DiffComputation
 import LeanPrism.NameUtils
 
 open Lean Elab Server Lean.Elab
+open LeanPrism (GraphError)
 open LeanPrism.SearchExpression (BinderCache NavigationContext buildBinderCache ppExprStr)
 
 namespace LeanPrism.SemanticTableau.InfoTreeParser
@@ -48,36 +50,24 @@ where
 
 structure ParsedGoal where
   obligation : LeanPrism.ProofObligation
-  hypotheses : List LeanPrism.ProofContextHypothesis
   mvarId : MVarId
   deriving Inhabited
 
 instance : BEq ParsedGoal where beq g1 g2 := g1.mvarId == g2.mvarId
 instance : Hashable ParsedGoal where hash g := hash g.mvarId
 
-structure SourceRange where
-  start : Lsp.Position
-  stop  : Lsp.Position
-  deriving Inhabited, ToJson, FromJson
 
 structure ParsedStep where
   tacticString            : String
   goalBefore              : ParsedGoal
   goalsAfter              : List ParsedGoal
   hypothesisDependencies  : List String
-  spawnedGoals            : List ParsedGoal
-  position                : SourceRange
+  position                : Lsp.Range
   deriving Inhabited
 
 structure ParseResult where
   steps    : List ParsedStep
   allGoals : Std.HashSet ParsedGoal
-
-structure GoalChange where
-  hypothesisDependencies : List String
-  goalBefore             : ParsedGoal
-  goalsAfter             : List ParsedGoal
-  deriving Inhabited
 
 def findUsedHypotheses (goalId : MVarId) (goalDecl : MetavarDecl) (mctxAfter : MetavarContext) : MetaM (List String) := do
   let some expr := mctxAfter.eAssignment.find? goalId | return []
@@ -96,11 +86,8 @@ structure ParserContext where
   fileUri     : String
   text        : FileMap
 
-def ParserContext.toNavigationContext (pctx : ParserContext) : NavigationContext :=
-  { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
-
 def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (nav : NavigationContext)
-    : IO LeanPrism.ProofContextHypothesis := do
+    : MetaM LeanPrism.ProofContextHypothesis := do
   let typeStr ← ppExprStr ppCtx hypDecl.type
   let valueStr ← hypDecl.value?.mapM fun v => ppExprStr ppCtx v
   let navigationLocations : Option LeanPrism.PreresolvedNavigationTargets := match nav.binderCache.get? hypDecl.fvarId with
@@ -117,7 +104,7 @@ def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (nav : Navigation
   }
 
 def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
-    : IO (Option ParsedGoal) := do
+    : MetaM (Option ParsedGoal) := do
   let some decl := ctx.mctx.findDecl? id | return none
   let lctx := decl.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := ctx.toPPContext lctx
@@ -136,14 +123,14 @@ def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     navigationLocations := none
     hypotheses := hyps.toArray
   }
-  return some { obligation, hypotheses := hyps, mvarId := id }
+  return some { obligation, mvarId := id }
 
 def filterUnassignedGoals (goals : List MVarId) (mctx : MetavarContext) : List MVarId :=
   goals.filter fun id =>
     (mctx.findDecl? id).isSome && !mctx.eAssignment.contains id && !mctx.dAssignment.contains id
 
 def computeGoalChanges (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.TacticInfo)
-    : IO (List GoalChange) := do
+    : MetaM (List (List String × ParsedGoal × List ParsedGoal)) := do
   let goalMVars := tInfo.goalsBefore ++ tInfo.goalsAfter
   let ppCtx := { ctx with mctx := tInfo.mctxAfter }
   let goalsBefore := filterUnassignedGoals goalMVars tInfo.mctxBefore
@@ -153,15 +140,16 @@ def computeGoalChanges (pctx : ParserContext) (ctx : ContextInfo) (tInfo : Elab.
   let uniqueAfter := goalsAfter.filter (!commonGoals.contains ·)
   uniqueBefore.filterMapM fun goalBefore => do
     let some goalDecl := tInfo.mctxBefore.findDecl? goalBefore | return none
-    let (assignedMVars, hypothesisDependencies) ← ctx.runMetaM goalDecl.lctx do
-      let assignedMVars ← findAssignedMVars goalBefore tInfo.mctxAfter
-      let hypothesisDependencies ← findUsedHypotheses goalBefore goalDecl tInfo.mctxAfter
-      return (assignedMVars, hypothesisDependencies)
-    let nav := pctx.toNavigationContext
+    let savedMCtx ← getMCtx
+    setMCtx tInfo.mctxAfter
+    let assignedMVars ← findAssignedMVars goalBefore tInfo.mctxAfter
+    let hypothesisDependencies ← findUsedHypotheses goalBefore goalDecl tInfo.mctxAfter
+    setMCtx savedMCtx
+    let nav : NavigationContext := { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
     let some goalBefore ← formatGoal ppCtx goalBefore nav | return none
     let goalsAfter ← (uniqueAfter.filter assignedMVars.contains).filterMapM fun id =>
       formatGoal ppCtx id nav
-    return some { hypothesisDependencies, goalBefore, goalsAfter }
+    return some (hypothesisDependencies, goalBefore, goalsAfter)
 
 def formatRewriteSteps (stx : Syntax) (steps : List ParsedStep) : List ParsedStep :=
   match stx with
@@ -173,16 +161,11 @@ def formatRewriteSteps (stx : Syntax) (steps : List ParsedStep) : List ParsedSte
       { step with tacticString := s!"rw [{ruleStr}]" }) rules
   | _ => steps
 
-def compareNameNum : Name → Name → Bool
-  | .num _ n₁, .num _ n₂ => n₁ < n₂
-  | .num _ _, _ => true
-  | _, _ => false
-
-def getSourceRange (sub : Substring.Raw) (text : FileMap) : SourceRange :=
-  { start := text.utf8PosToLspPos sub.startPos, stop := text.utf8PosToLspPos sub.stopPos }
+def getSourceRange (sub : Substring.Raw) (text : FileMap) : Lsp.Range :=
+  { start := text.utf8PosToLspPos sub.startPos, «end» := text.utf8PosToLspPos sub.stopPos }
 
 partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : Info) (acc : ParseResult)
-    : IO ParseResult := do
+    : MetaM ParseResult := do
   let some ctx := info.updateContext? ctx | panic! "unexpected context node"
   let .ofTacticInfo tInfo := info | return acc
   let some sub := getTacticSubstring tInfo | return acc
@@ -191,53 +174,48 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
   let position := getSourceRange sub pctx.text
   let changes ← computeGoalChanges pctx ctx tInfo
 
-  -- If no goal changes but tactic exists, create a "no-op" step to track the tactic
-  -- This ensures failed tactics like `simp_all` that make no progress get nodes
   if changes.isEmpty then
-    let nav := pctx.toNavigationContext
+    let nav : NavigationContext := { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
     match tInfo.goalsBefore.head? with
     | some goalId =>
       let some goalBefore ← formatGoal ctx goalId nav | return acc
-      -- Check if this goal was already processed by a child step
       if acc.allGoals.contains goalBefore then return acc
       let noOpStep : ParsedStep := {
         tacticString
         goalBefore
-        goalsAfter := [goalBefore]  -- Goal unchanged
+        goalsAfter := [goalBefore]
         hypothesisDependencies := []
-        spawnedGoals := []
         position
       }
       return { steps := [noOpStep] ++ acc.steps, allGoals := acc.allGoals.insert goalBefore }
     | none => return acc
 
-  let currentGoals := changes.flatMap fun c => c.goalBefore :: c.goalsAfter
+  let currentGoals := changes.flatMap fun (_, goalBefore, goalsAfter) => goalBefore :: goalsAfter
   let allGoals := acc.allGoals.insertMany currentGoals
-  let stepGoals := steps.flatMap fun s => s.goalsAfter ++ s.spawnedGoals
-  let orphanedGoals := currentGoals.foldl Std.HashSet.erase (stepGoals.foldl Std.HashSet.erase allGoals)
-    |>.toArray.insertionSort (compareNameNum ·.mvarId.name ·.mvarId.name) |>.toList
   let existingGoals := steps.map (·.goalBefore)
-  let newSteps := changes.filterMap fun c =>
-    if existingGoals.elem c.goalBefore then none
-    else some { tacticString, goalBefore := c.goalBefore, goalsAfter := c.goalsAfter,
-                hypothesisDependencies := c.hypothesisDependencies, spawnedGoals := orphanedGoals, position }
+  let newSteps := changes.filterMap fun (hypothesisDependencies, goalBefore, goalsAfter) =>
+    if existingGoals.elem goalBefore then none
+    else some { tacticString, goalBefore, goalsAfter, hypothesisDependencies, position }
   return { steps := newSteps ++ steps, allGoals }
 
 partial def visitNode (pctx : ParserContext) (ctx : ContextInfo) (info : Info) (results : List (Option ParseResult))
-    : IO ParseResult := do
+    : MetaM ParseResult := do
   let results := results.filterMap id
   let steps := results.flatMap (·.steps)
   let allGoals := Std.HashSet.ofList (results.flatMap (·.allGoals.toList))
   parseTacticInfo pctx ctx info { steps, allGoals }
 
 def parseInfoTree (infoTree : InfoTree) (text : FileMap) (fileUri : String)
-    : IO (Option ParseResult) := do
+    : MetaM (Except GraphError ParseResult) := do
   let pctx : ParserContext := {
     infoTree
     binderCache := buildBinderCache infoTree text
     fileUri
     text
   }
-  infoTree.visitM (postNode := fun ctx info _ results => visitNode pctx ctx info results)
+  let result? ← infoTree.visitM (postNode := fun ctx info _ results => visitNode pctx ctx info results)
+  match result? with
+  | some r => return .ok r
+  | none => return .error .proofParsingFailed
 
 end LeanPrism.SemanticTableau.InfoTreeParser
