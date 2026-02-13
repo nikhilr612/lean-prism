@@ -17,12 +17,13 @@ for effectful monadic code.
 
 def assertElaboratesAndProducesDag (name : String) (code : String) (line col : Nat) : IO GenericDag := do
   IO.println s!"\n  [{name}]"
-  let some dag ← elaborateAndComputeDag code line col
-    | do
-      IO.println s!"  ✗ No DAG produced at position ({line}, {col})"
-      throw <| IO.userError s!"Test failed: {name} - no DAG produced"
-  IO.println s!"  ✓ DAG produced with {dag.nodes.size} nodes"
-  return dag
+  match ← elaborateAndComputeDag code line col with
+  | .error e =>
+    IO.println s!"  ✗ No DAG produced at position ({line}, {col}): {e}"
+    throw <| IO.userError s!"Test failed: {name} - {e}"
+  | .ok dag =>
+    IO.println s!"  ✓ DAG produced with {dag.nodes.size} nodes"
+    return dag
 
 /-! ## Test Cases -/
 
