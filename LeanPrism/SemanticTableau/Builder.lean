@@ -133,14 +133,16 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     let edges := childIds.map fun childId =>
       { target := childId, label := none, kind := none, attributes := Json.mkObj [] : GraphEdge }
 
+    let nodeDiagnostics := extractDiagnosticsForRange diagnostics step.position
+    let hasError := nodeDiagnostics.any fun d => d.severity == .error
+    let isComplete := step.goalAfter.isNone && !hasError
+
     let metadata := Json.mkObj [
       ("proof_state", toJson proofState),
+      ("is_complete", toJson isComplete),
       ("new_hypothesis_indices", Json.arr (newHypothesisIndices.map fun i => toJson i)),
       ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
-      ("referenced_theorems", Json.arr #[])
     ]
-
-    let nodeDiagnostics := extractDiagnosticsForRange diagnostics step.position
 
     {
       id := idx,
