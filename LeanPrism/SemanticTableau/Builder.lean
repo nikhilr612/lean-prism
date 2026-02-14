@@ -22,8 +22,13 @@ abbrev DiagnosticsArray := Array (Lsp.Range × LeanPrism.DiagnosticInfo)
 /-- Extract diagnostics that overlap with a given source range. -/
 def extractDiagnosticsForRange (diagnostics : DiagnosticsArray) (range : Lsp.Range)
     : Array LeanPrism.DiagnosticInfo :=
+  let isZeroWidth := range.start == range.«end»
   diagnostics.filterMap fun (diagRange, info) =>
-    if diagRange.start >= range.start && diagRange.start < range.«end» then
+    let startsInRange := diagRange.start >= range.start
+    let endsInRange := if isZeroWidth
+                       then diagRange.start <= range.«end»
+                       else diagRange.start < range.«end»
+    if startsInRange && endsInRange then
       some info
     else
       none

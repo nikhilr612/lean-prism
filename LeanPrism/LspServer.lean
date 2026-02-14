@@ -119,9 +119,12 @@ builtin_initialize
       return prevTask
 
 def rebroadcastAtLastPosition : RequestM (RequestTask Unit) := do
-  let some (uri, position) ← lastCursorRef.get | return .pure ()
   let doc ← RequestM.readDoc
-  if doc.meta.uri != uri then return .pure ()
+  let (uri, position) ← match ← lastCursorRef.get with
+    | some (cachedUri, cachedPos) =>
+        if doc.meta.uri != cachedUri then return .pure ()
+        else pure (cachedUri, cachedPos)
+    | none => pure (doc.meta.uri, ⟨0, 0⟩)
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
   RequestM.withWaitFindSnapAtPos position fun snap => do
     match ← computeGraph snap position with

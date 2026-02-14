@@ -139,12 +139,14 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
     | some start, none => let pos := text.utf8PosToLspPos ⟨start⟩; { start := pos, «end» := pos }
     | _, _ => { start := lspPos, «end» := lspPos }
   let nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
+  let hasError := nodeDiagnostics.any fun d => d.severity == .error
+  let isComplete := node.isComplete && !hasError
   { id := idx, content := .plain node.content, kind := s!"{node.kind}", position := lspPos,
     endPosition := lspEndPos,
     edges, parent := node.parentIdx, depth := node.parentIdx.map (· + 1) |>.getD 0,
     metadata := Json.mkObj [
       ("bindings", toJson diffedBindings),
-      ("expected_type", node.expectedType), ("is_complete", node.isComplete),
+      ("expected_type", node.expectedType), ("is_complete", isComplete),
       ("branch_label", node.kind.branchLabel.getD "") ],
     diagnostics := nodeDiagnostics }
 
