@@ -20,9 +20,6 @@ deriving instance FromJson for Lsp.DocumentHighlight
 
 namespace LeanPrism
 
-/-- Cached cursor position for rebroadcasting after edits. -/
-initialize lastCursorRef : IO.Ref (Option (String × Lsp.Position)) ← IO.mkRef none
-
 /--  Uses `toDiagnostic` to strip interactive elements from the message. -/
 def convertDiagnostic (diag : Widget.InteractiveDiagnostic) : LeanPrism.DiagnosticInfo :=
   let plainDiag := diag.toDiagnostic
@@ -65,7 +62,6 @@ builtin_initialize
 def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Unit) := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
-  lastCursorRef.set (some (uri, position))
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   -- Broadcast file focus notification (allows TUI to immediately switch files)
@@ -118,24 +114,11 @@ builtin_initialize
       let _ ← broadcastGraphAtPosition params.position
       return prevTask
 
-def rebroadcastAtLastPosition : RequestM (RequestTask Unit) := do
-  let doc ← RequestM.readDoc
-  let (uri, position) ← match ← lastCursorRef.get with
-    | some (cachedUri, cachedPos) =>
-        if doc.meta.uri != cachedUri then return .pure ()
-        else pure (cachedUri, cachedPos)
-    | none => pure (doc.meta.uri, ⟨0, 0⟩)
-  let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
-  RequestM.withWaitFindSnapAtPos position fun snap => do
-    match ← computeGraph snap position with
-    | .ok dag => srv.broadcast (.dag (uri := uri) (position := position) (dag := some dag))
-    | .error e => srv.broadcast (.error (error := toString e))
-
 builtin_initialize
-  Lean.Server.chainLspRequestHandler "textDocument/documentColor"
-    Lsp.DocumentColorParams (Array Lsp.ColorInformation)
-    fun _ prevTask => do
-      let _ ← rebroadcastAtLastPosition
+  Lean.Server.chainLspRequestHandler "textDocument/completion"
+    Lsp.CompletionParams Lsp.CompletionList
+    fun params prevTask => do
+      let _ ← broadcastGraphAtPosition params.position
       return prevTask
 
 end LeanPrism
