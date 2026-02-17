@@ -6,7 +6,7 @@
    "subDir": null,
    "scope": "",
    "rev": "f2c2932ab76b2dfb1f9724e096f7237fbeb1fa06",
-   "name": "«json-schema-to-lean»",
+   "name": "JsonSchemaToLean",
    "manifestFile": "lake-manifest.json",
    "inputRev": "main",
    "inherited": false,

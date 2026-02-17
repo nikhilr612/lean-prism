@@ -36,7 +36,7 @@ def collectAllDiagnostics (doc : EditableDocument) : IO DiagnosticsArray := do
     let info := convertDiagnostic diag
     (diag.range, info)
 
-def computeGraph (snap : Snapshot) (position : Lsp.Position) : RequestM (Except GraphError GenericDag) := do
+def computeGraph (snap : Snapshot) (position : Lsp.Position) : ExceptT GraphError RequestM GenericDag := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
   let ctx : DagContext := { fileMap := doc.meta.text, fileUri := uri }
@@ -44,8 +44,8 @@ def computeGraph (snap : Snapshot) (position : Lsp.Position) : RequestM (Except 
   -- Extract ContextInfo from the snapshot's InfoTree to run MetaM
   let ci? := snap.infoTree.foldInfo (init := none) fun ctx _ _ => some ctx
   match ci? with
-  | some ci => ci.runMetaM {} (Generator.computeDag snap.infoTree position ctx diagnostics)
-  | none => return .error .noTreesAvailable
+  | some ci => <- ci.runMetaM {} (Generator.computeDag snap.infoTree position ctx diagnostics)
+  | none => throw .noTreesAvailable
 
 @[server_rpc_method]
 def getGraphHandler (params : Lsp.TextDocumentPositionParams) : RequestM (RequestTask GenericDag) := do

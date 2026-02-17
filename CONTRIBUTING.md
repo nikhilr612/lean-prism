@@ -62,6 +62,16 @@ set_option trace.LeanPrism.dag true
 
 Traces appear in the Lean infoview in VSCode or in elaboration messages.
 
+
+## Refactoring
+
+For writing YAML based AST-Grep rules you can use:
+
+```bash
+sg --debug-query=ast -p "def x := 1" -l lean
+```
+
+
 ## Style
 
 - Simplify function calls that take multiple arguments by using the fact that functions like `f: a b -> c` can be written like `a.f b`.

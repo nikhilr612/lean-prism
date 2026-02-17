@@ -1,0 +1,10 @@
+id: no-return-error
+language: lean
+message: Avoid using `return .error e` in Except monad contexts.
+severity: warning
+note: Use `throw e` instead of `return .error e` for clearer error handling
+rule:
+  all:
+    - kind: do_return
+    - pattern: return .error $ERR
+fix: throw $ERR

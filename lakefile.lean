@@ -13,7 +13,7 @@ lean_lib «LeanPrism» where
 
 /--  ## Dependencies -/
 
-require «json-schema-to-lean» from git "https://codeberg.org/wvhulle/json-schema-to-lean" @ "main"
+require «JsonSchemaToLean» from git "https://codeberg.org/wvhulle/json-schema-to-lean" @ "main"
 
 /-- Target that ensures lean-prism binary is built -/
 target «lean-prism-bin» pkg : System.FilePath := do
