@@ -163,11 +163,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1771326787,
-        "narHash": "sha256-EJEwZWq3JpQbeKcYd6BmWtsf/p775/g9JKpxZ6UmoX0=",
+        "lastModified": 1771510438,
+        "narHash": "sha256-lZlx4P0P+PO+jJSVmh7ot3BQzWSgZcutVa0NUTpt24Y=",
         "owner": "wvhulle",
         "repo": "tree-sitter-lean",
-        "rev": "22afe7d5c23c76d8b7590cbc5fc0e3ee41ed1241",
+        "rev": "5e592740d7e42a1a17693413e3212b5f3bb127e1",
         "type": "github"
       },
       "original": {

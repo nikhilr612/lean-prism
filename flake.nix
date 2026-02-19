@@ -50,26 +50,19 @@
         };
       };
 
-      tree-sitter-lean-grammar = tree-sitter-lean.packages.${system}.grammar;
+      tree-sitter-lean-grammar = tree-sitter-lean.packages.${system}.default;
 
       yamlFormat = pkgs.formats.yaml { };
 
       sgconfigFile = yamlFormat.generate "sgconfig.yml" {
-        ruleDirs = [ "__PWD__/rules" ];
-        testConfigs = [ { testDir = "__PWD__/rule-tests"; } ];
+        ruleDirs = [ "rules" ];
+        testConfigs = [ { testDir = "rule-tests"; } ];
         customLanguages.lean = {
           libraryPath = "${tree-sitter-lean-grammar}/lean.so";
           extensions = [ "lean" ];
           expandoChar = "_";
         };
       };
-
-      sg = pkgs.writeShellScriptBin "sg" ''
-        config_file=$(mktemp --suffix=.yml)
-        trap "rm -f $config_file" EXIT
-        ${pkgs.gnused}/bin/sed "s|__PWD__|$PWD|g" ${sgconfigFile} > "$config_file"
-        exec ${pkgs.ast-grep}/bin/ast-grep --config "$config_file" "$@"
-      '';
     in
     {
       packages.${system}.default = lake2nix.mkPackage {
@@ -79,11 +72,15 @@
 
       devShells.${system}.default = pkgs.mkShell {
 
-        packages = [
+        packages = with pkgs; [
           claude-code-sandboxed
           lean4.packages.${system}.lake
-          sg
+          ast-grep
         ];
+
+        shellHook = ''
+          ln -sf ${sgconfigFile} sgconfig.yml
+        '';
       };
     };
 }
