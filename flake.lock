@@ -38,17 +38,17 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1771177195,
-        "narHash": "sha256-3Wwd6q5szcYq8fdojXMql8qMGfnHuAwK2zc2nBWmmZ4=",
-        "ref": "refs/heads/master",
-        "rev": "645818774295a092ef845300c82fe526143c7e27",
-        "revCount": 39227,
+        "lastModified": 1771607438,
+        "narHash": "sha256-b+8CCKV9kvwmTkdUrFBVuRjbY420BIkxg2Fbbr7KzBg=",
+        "ref": "refs/heads/lean4-formatter",
+        "rev": "d245f9abbe36fc83ff49bf5ea7f721cd8ceae2e5",
+        "revCount": 39229,
         "type": "git",
-        "url": "file:///home/wvhulle/Code/lean4"
+        "url": "file:///home/wvhulle/Code/lean4-formatter"
       },
       "original": {
         "type": "git",
-        "url": "file:///home/wvhulle/Code/lean4"
+        "url": "file:///home/wvhulle/Code/lean4-formatter"
       }
     },
     "lean4-nix": {
@@ -119,11 +119,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1771008912,
-        "narHash": "sha256-gf2AmWVTs8lEq7z/3ZAsgnZDhWIckkb+ZnAo5RzSxJg=",
+        "lastModified": 1771369470,
+        "narHash": "sha256-0NBlEBKkN3lufyvFegY4TYv5mCNHbi5OmBDrzihbBMQ=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "a82ccc39b39b621151d6732718e3e250109076fa",
+        "rev": "0182a361324364ae3f436a63005877674cf45efb",
         "type": "github"
       },
       "original": {

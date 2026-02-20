@@ -4,7 +4,8 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     jail-nix.url = "sourcehut:~alexdavid/jail.nix";
-    lean4.url = "git+file:///home/wvhulle/Code/lean4";
+    # lean4.url = "git+file:///home/wvhulle/Code/lean4";
+    lean4.url = "git+file:///home/wvhulle/Code/lean4-formatter";
     lean4-nix.url = "github:lenianiva/lean4-nix";
     tree-sitter-lean.url = "github:wvhulle/tree-sitter-lean";
   };
@@ -70,17 +71,34 @@
         src = ./.;
       };
 
-      devShells.${system}.default = pkgs.mkShell {
+      devShells.${system} = {
+        default = pkgs.mkShell {
+          packages = with pkgs; [
+            claude-code-sandboxed
+            lean4.packages.${system}.lake
+            ast-grep
+          ];
 
-        packages = with pkgs; [
-          claude-code-sandboxed
-          lean4.packages.${system}.lake
-          ast-grep
-        ];
+          shellHook = ''
+            ln -sf ${sgconfigFile} sgconfig.yml
+          '';
+        };
 
-        shellHook = ''
-          ln -sf ${sgconfigFile} sgconfig.yml
-        '';
+        # Use locally-built lean4-formatter — no flake rebuild on source changes.
+        # Requires: make -j -C ../lean4-formatter/build/release
+        local = pkgs.mkShell {
+          packages = with pkgs; [
+            claude-code-sandboxed
+            ast-grep
+            gcc
+            llvmPackages.bintools
+          ];
+
+          shellHook = ''
+            ln -sf ${sgconfigFile} sgconfig.yml
+            export PATH="$PWD/../lean4-formatter/build/release/stage1/bin:$PATH"
+          '';
+        };
       };
     };
 }
