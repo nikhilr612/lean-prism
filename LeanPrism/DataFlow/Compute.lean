@@ -14,6 +14,7 @@ open LeanPrism (getBlockNameFromContext getBlockKind GraphError)
 open LeanPrism.SearchExpression (CollectedTerm DagContext BinderCache collectTermsPositionsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
 open LeanPrism.DataFlow
 open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
+open LeanPrism.DiffText (diffBindingsByKey)
 
 namespace LeanPrism.DataFlow
 
@@ -127,7 +128,7 @@ def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat
   -- Get parent's bindings for diff computation
   let parentBindings : List LocalBinding := node.parentIdx.bind (fun pid => nodes[pid]?) |>.map (·.bindings) |>.getD []
   -- Compute diffed bindings
-  let diffedBindings := diffBindingsByKey parentBindings node.bindings
+  let diffedBindings := diffBindingsByKey parentBindings.toArray node.bindings.toArray
   let edges := (childrenMap.get? idx |>.getD #[]).map fun (cid, strength) =>
     { target := cid, label := nodes[cid]?.map (·.kind.branchLabel) |>.join,
       kind := none, strength := some strength, attributes := Json.mkObj [] : GraphEdge }

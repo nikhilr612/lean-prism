@@ -1,5 +1,4 @@
-/-! # Unicode Test Cases -/
-
+import LeanPrism
 -- Greek letters in identifiers
 theorem αβγ_test (α β : Nat) : α + β = β + α := by
   rw [Nat.add_comm]

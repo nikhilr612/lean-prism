@@ -1,6 +1,7 @@
 import Lean
 import LeanPrism.Protocol
 import LeanPrism.GraphError
+import LeanPrism.DiffText
 
 /-!
 # Expression Search Utilities
@@ -297,14 +298,14 @@ def bindingKindFromDecl (decl : LocalDecl) : BindingKind :=
 /-- Format a local declaration to LocalBinding for the protocol. -/
 def formatLocalBinding (ppCtx : PPContext) (decl : LocalDecl)
     (nav : NavigationContext := {}) : MetaM LocalBinding := do
-  let typeStr ← ppExprStr ppCtx decl.type
-  let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
+  let typeRich ← LeanPrism.DiffText.ppExprToRichText ppCtx decl.type
+  let valueRich ← decl.value?.mapM fun v => LeanPrism.DiffText.ppExprToRichText ppCtx v
   let navLoc := nav.binderCache.get? decl.fvarId |>.map fun pos =>
     { definition := some { uri := nav.fileUri, position := pos } : PreresolvedNavigationTargets }
   return {
     name := decl.userName.toString
-    type := .plain typeStr
-    value := valueStr.map RichText.plain
+    type := typeRich
+    value := valueRich
     id := decl.fvarId.name.toString
     bindingKind := bindingKindFromDecl decl
     isImplicit := decl.binderInfo == .implicit || decl.binderInfo == .strictImplicit

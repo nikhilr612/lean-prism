@@ -1,5 +1,3 @@
-/-! # Set Theory Proofs - Requires Mathlib -/
-
 import Mathlib.Data.Set.Basic
 
 open Set

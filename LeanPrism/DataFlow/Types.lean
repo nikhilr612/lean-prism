@@ -5,13 +5,13 @@ import LeanPrism.Graph
 import LeanPrism.NameUtils
 import LeanPrism.SearchExpression
 import LeanPrism.Rule
-import LeanPrism.SemanticTableau.DiffComputation
+import LeanPrism.DiffText
 import Std.Data.HashMap
 import Std.Data.HashSet
 
 open Lean Elab Server Meta
 open LeanPrism.SearchExpression (ppExprStr)
-open LeanPrism.SemanticTableau (diffRichText)
+open LeanPrism.DiffText (diffBindingsByKey ppExprToRichText)
 
 namespace LeanPrism.DataFlow
 
@@ -100,14 +100,14 @@ def bindingKindOf (decl : LocalDecl) : BindingKind :=
 
 def formatBinding (ppCtx : PPContext) (decl : LocalDecl)
     (nav : SearchExpression.NavigationContext) : MetaM LocalBinding := do
-  let typeStr ← ppExprStr ppCtx decl.type
-  let valueStr ← decl.value?.mapM fun v => ppExprStr ppCtx v
+  let typeRich ← ppExprToRichText ppCtx decl.type
+  let valueRich ← decl.value?.mapM fun v => ppExprToRichText ppCtx v
   let navLoc := nav.binderCache.get? decl.fvarId |>.map fun pos =>
     { definition := some { uri := nav.fileUri, position := pos } : PreresolvedNavigationTargets }
   pure {
     name := Name.toDisplayString decl.userName
-    type := .plain typeStr
-    value := valueStr.map .plain
+    type := typeRich
+    value := valueRich
     id := decl.fvarId.name.toString
     bindingKind := bindingKindOf decl
     isImplicit := decl.binderInfo == .implicit || decl.binderInfo == .strictImplicit
@@ -132,19 +132,6 @@ def bindingsToJson (bindings : Array LocalBinding) : Json :=
 def newBindingIndices (parent child : List LocalBinding) : Array Nat :=
   (child.zipIdx.filterMap fun (b, i) =>
     if parent.any (·.id == b.id) then none else some i).toArray
-
-def diffBindingsByKey (parent child : List LocalBinding) : Array LocalBinding :=
-  let parentByName := parent.foldl (init := ({} : Std.HashMap String LocalBinding)) fun m b =>
-    m.insert b.name b
-  let childNames := child.map (·.name)
-  let updated := child.toArray.map fun b =>
-    match parentByName.get? b.name with
-    | some pb => { b with type := diffRichText pb.type b.type }
-    | none => { b with type := b.type.withDiff .added }
-  let removed := parent.filterMap fun b =>
-    if childNames.any (· == b.name) then none
-    else some { b with type := b.type.withDiff .removed }
-  updated ++ removed.toArray
 
 def isByProofTactic (tacticInfo : Elab.TacticInfo) : Bool :=
   match tacticInfo.stx with

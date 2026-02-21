@@ -10,6 +10,7 @@ import LeanPrism.NameUtils
 open Lean Elab Server Lean.Elab
 open LeanPrism (GraphError)
 open LeanPrism.SearchExpression (BinderCache NavigationContext buildBinderCache ppExprStr)
+open LeanPrism.DiffText (ppExprToRichText)
 
 namespace LeanPrism.SemanticTableau.InfoTreeParser
 
@@ -100,15 +101,15 @@ structure ParserContext where
 
 def formatHypothesis (ppCtx : PPContext) (hypDecl : LocalDecl) (nav : NavigationContext)
     : MetaM LeanPrism.ProofContextHypothesis := do
-  let typeStr ← ppExprStr ppCtx hypDecl.type
-  let valueStr ← hypDecl.value?.mapM fun v => ppExprStr ppCtx v
+  let typeRich ← ppExprToRichText ppCtx hypDecl.type
+  let valueRich ← hypDecl.value?.mapM fun v => ppExprToRichText ppCtx v
   let navigationLocations : Option LeanPrism.PreresolvedNavigationTargets := match nav.binderCache.get? hypDecl.fvarId with
     | some pos => some { definition := some { uri := nav.fileUri, position := pos } }
     | none => none
   return {
     name := Name.toDisplayString hypDecl.userName
-    type := LeanPrism.RichText.plain typeStr
-    value := valueStr.map LeanPrism.RichText.plain
+    type := typeRich
+    value := valueRich
     id := hypDecl.fvarId.name.toString
     isProofTerm := hypDecl.type.isProp
     isTypeclassInstance := false
@@ -124,13 +125,13 @@ def formatGoal (ctx : ContextInfo) (id : MVarId) (nav : NavigationContext)
     if hypDecl.isAuxDecl || hypDecl.isImplementationDetail then return acc
     let hyp ← formatHypothesis ppCtx hypDecl nav
     return hyp :: acc
-  let typeStr ← ppExprStr ppCtx decl.type
+  let typeRich ← ppExprToRichText ppCtx decl.type
   let username := match decl.userName with
     | .anonymous => none
     | name => some (toString name.eraseMacroScopes)
   return some {
     mvarId := id
-    type := LeanPrism.RichText.plain typeStr
+    type := typeRich
     username
     goalId := id.name.toString
     hypotheses := hyps.toArray

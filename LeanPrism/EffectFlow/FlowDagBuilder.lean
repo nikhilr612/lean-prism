@@ -9,13 +9,14 @@ import LeanPrism.EffectFlow.EffectNodeTypes
 import LeanPrism.EffectFlow.MonadEffectRules
 import LeanPrism.EffectFlow.SourcePositionMapping
 import LeanPrism.SemanticTableau.Builder
-import LeanPrism.SemanticTableau.DiffComputation
+import LeanPrism.DiffText
 
 open Lean Meta Elab Server
 open LeanPrism (getBlockNameFromContext getBlockKind GraphError)
 open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsPositionsAndBinders findOutermostTerm extractFunctionParams ppExprStr NavigationContext formatLocalBinding)
 open LeanPrism.EffectFlow
-open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange diffRichText)
+open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
+open LeanPrism.DiffText (diffBindingsByKey ppExprToRichText)
 
 namespace LeanPrism.EffectFlow
 
@@ -181,19 +182,6 @@ def analyze (e : Expr) (lctx : LocalContext) (ppCtx : PPContext)
   let (_, state) ← analyzeExpr e lctx ppCtx nav none stx? |>.run {}
   return aggregateEffects state.nodes
 
-def diffBindingsByKey (parent child : Array LocalBinding) : Array LocalBinding :=
-  let parentByName := parent.foldl (init := ({} : Std.HashMap String LocalBinding)) fun m b =>
-    m.insert b.name b
-  let childNames := Std.HashSet.ofArray (child.map (·.name))
-  let updated := child.map fun b =>
-    match parentByName.get? b.name with
-    | some pb => { b with type := diffRichText pb.type b.type }
-    | none => { b with type := b.type.withDiff .added }
-  let removed := parent.filterMap fun b =>
-    if childNames.contains b.name then none
-    else some { b with type := b.type.withDiff .removed }
-  updated ++ removed
-
 def ppDeferredEffect (ppCtx : PPContext) (eff : DeferredEffect) : MetaM EffectValue := do
   let effPpCtx := { ppCtx with lctx := eff.lctx }
   let valueStr ← ppExprStr effPpCtx eff.expr
@@ -268,10 +256,9 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
   let lctx := term.termInfo.lctx.sanitizeNames.run' {options := {}}
   let ppCtx := term.ctx.toPPContext lctx
   let nodes ← analyze term.termInfo.expr lctx ppCtx nav (some term.termInfo.stx)
-  let tyStr ← match term.termInfo.expectedType? with
-    | some ty => ppExprStr ppCtx ty
-    | none => ppExprStr ppCtx (← Meta.inferType term.termInfo.expr)
-  let definitionType := some (RichText.plain tyStr)
+  let definitionType ← match term.termInfo.expectedType? with
+    | some ty => ppExprToRichText ppCtx ty
+    | none => ppExprToRichText ppCtx (← Meta.inferType term.termInfo.expr)
 
   if nodes.isEmpty then return Except.error (.emptyTraversal position)
 
@@ -280,7 +267,7 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
     displayStyle := .effectflow
     blockName := getBlockNameFromContext term.ctx
     blockKind := getBlockKind infoTree
-    blockOutput := definitionType
+    blockOutput := some definitionType
     blockInput := ← extractFunctionParams ppCtx lctx nav
     nodes := graphNodes
     rootNodeId := (nodes.find? fun n => n.parent.isNone).map (·.id)

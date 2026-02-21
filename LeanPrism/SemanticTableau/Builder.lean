@@ -8,8 +8,7 @@ open Lean Elab Server
 namespace LeanPrism.SemanticTableau
 
 open LeanPrism.SemanticTableau.InfoTreeParser
-open LeanPrism.SemanticTableau (TacticProofState.diff)
-open LeanPrism (getBlockName getBlockKind)
+open LeanPrism (getBlockName getBlockKind TacticProofState.diff)
 open scoped LeanPrism
 
 def hasTacticInfoAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Lsp.Position) : Bool :=

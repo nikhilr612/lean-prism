@@ -1,4 +1,6 @@
 import LeanPrism
+  
+  
 
 structure Counter where
   value : Nat
@@ -23,13 +25,15 @@ def counterSequence : StateM Counter Nat := do
   let v3 ← increment
   pure (v1 + v2 + v3)
 
-/-! ## ExceptT + StateM - Error Handling with State -/
+/-!## ExceptT + StateM - Error Handling with State -/
+
 
 structure Account where
   balance : Int
   deriving Repr
 
-abbrev BankM := ExceptT String (StateM Account)
+abbrev BankM :=
+  ExceptT String (StateM Account)
 
 def deposit (amount : Nat) : BankM Nat := do
   let s ← get
@@ -39,8 +43,8 @@ def deposit (amount : Nat) : BankM Nat := do
 
 def withdraw (amount : Nat) : BankM Nat := do
   let s ← get
-  if s.balance < amount then
-    throw s!"Insufficient funds: {s.balance}"
+  if s.balance < amount then 
+    throw s! "Insufficient funds: {s.balance}"
   else
     let newBalance := s.balance - amount
     set { balance := newBalance : Account }
@@ -53,7 +57,8 @@ def bankingScenario : BankM Int := do
   let s ← get
   pure s.balance
 
-/-! ## Option as a simple effect -/
+/-!## Option as a simple effect -/
+
 
 def safeDivide (x y : Nat) : Option Nat :=
   if y == 0 then none else some (x / y)
