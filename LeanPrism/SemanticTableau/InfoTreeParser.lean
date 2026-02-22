@@ -188,10 +188,10 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
 
   if changes.isEmpty then
     let nav : NavigationContext := { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
-    match tInfo.goalsBefore.head? with
-    | some goalId =>
-      let some goalBefore ← formatGoal ctx goalId nav | return acc
-      if acc.allGoals.contains goalBefore then return acc
+    let mut result := acc
+    for goalId in tInfo.goalsBefore do
+      let some goalBefore ← formatGoal ctx goalId nav | continue
+      if result.allGoals.contains goalBefore then continue
       let noOpStep : ParsedStep := {
         tacticString
         goalBefore
@@ -199,8 +199,8 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
         hypothesisDependencies := []
         position
       }
-      return { steps := [noOpStep] ++ acc.steps, allGoals := acc.allGoals.insert goalBefore }
-    | none => return acc
+      result := { steps := [noOpStep] ++ result.steps, allGoals := result.allGoals.insert goalBefore }
+    return result
 
   let currentGoals := changes.flatMap fun c => c.goalBefore :: c.goalsAfter
   let allGoals := acc.allGoals.insertMany currentGoals

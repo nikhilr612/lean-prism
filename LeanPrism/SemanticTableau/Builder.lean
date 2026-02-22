@@ -69,95 +69,137 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
   let expandedSteps := expandSteps steps
   let stepsArray := expandedSteps.toArray
 
+  let mergeTarget : Array Nat := Id.run do
+    let mut target := Array.range stepsArray.size
+    let mut groups : Std.HashMap (Nat × Nat × String) (Array Nat) := {}
+    for idx in [:stepsArray.size] do
+      let step := stepsArray[idx]!
+      let isNoOp := step.goalAfter.map (·.mvarId) == some step.goalBefore.mvarId
+      if isNoOp then
+        let key := (step.position.start.line, step.position.start.character, step.tacticString)
+        let existing := (groups.get? key).getD #[]
+        groups := groups.insert key (existing.push idx)
+    for (_, members) in groups.toList do
+      if members.size > 1 then
+        let representative := members[0]!
+        for i in [1:members.size] do
+          target := target.set! members[i]! representative
+    return target
+
   let (_, parentOf) : Std.HashMap MVarId Nat × Array (Option Nat) := Id.run do
     let mut goalToProducer : Std.HashMap MVarId Nat := {}
     let mut parents : Array (Option Nat) := #[]
     for h : idx in [:stepsArray.size] do
       let step := stepsArray[idx]
+      let resolvedIdx := mergeTarget[idx]!
       let parent := goalToProducer.get? step.goalBefore.mvarId
-        |>.filter (· != idx)
+        |>.filter (· != resolvedIdx)
       parents := parents.push parent
       if let some goalAfter := step.goalAfter then
-        goalToProducer := goalToProducer.insert goalAfter.mvarId idx
+        goalToProducer := goalToProducer.insert goalAfter.mvarId resolvedIdx
     return (goalToProducer, parents)
 
   let parentOf := parentOf
 
-  -- Build children lists
+  let keptIndices : Array Nat := Id.run do
+    let mut kept : Array Nat := #[]
+    for idx in [:stepsArray.size] do
+      if mergeTarget[idx]! == idx then kept := kept.push idx
+    return kept
+
+  let oldToNew : Std.HashMap Nat Nat := Id.run do
+    let mut m : Std.HashMap Nat Nat := {}
+    for newIdx in [:keptIndices.size] do
+      m := m.insert keptIndices[newIdx]! newIdx
+    return m
+
   let childrenOf : Array (List Nat) := Id.run do
-    let mut result : Array (List Nat) := stepsArray.map (fun _ => [])
-    for h : childIdx in [:parentOf.size] do
-      if let some parentIdx := parentOf[childIdx] then
-        if parentIdx < result.size then
-          result := result.modify parentIdx (childIdx :: ·)
+    let mut result : Array (List Nat) := keptIndices.map (fun _ => [])
+    for oldChildIdx in [:stepsArray.size] do
+      if let some oldParentIdx := (parentOf[oldChildIdx]?.join) then
+        let resolvedParent := mergeTarget[oldParentIdx]!
+        let resolvedChild := mergeTarget[oldChildIdx]!
+        match (oldToNew.get? resolvedParent, oldToNew.get? resolvedChild) with
+        | (some newParent, some newChild) =>
+          if !(result[newParent]!.contains newChild) then
+            result := result.modify newParent (newChild :: ·)
+        | _ => pure ()
     return result
 
-  -- Calculate depths
+  let newParentOf : Array (Option Nat) := keptIndices.map fun oldIdx =>
+    (parentOf[oldIdx]?.join).bind fun oldParent =>
+      oldToNew.get? (mergeTarget[oldParent]!)
+
   let depths : Array Nat := Id.run do
-    let mut result := stepsArray.map (fun _ => 0)
-    for h : idx in [:stepsArray.size] do
+    let mut result := keptIndices.map (fun _ => 0)
+    for newIdx in [:keptIndices.size] do
       let mut depth := 0
-      let mut current := idx
+      let mut current := newIdx
       let mut visited : Std.HashSet Nat := {}
       while true do
         if visited.contains current then break
         visited := visited.insert current
-        match parentOf[current]? with
+        match newParentOf[current]? with
         | some (some p) =>
           depth := depth + 1
           current := p
         | _ => break
-      result := result.set! idx depth
+      result := result.set! newIdx depth
     return result
 
-  let nodes : Array GraphNode := stepsArray.mapIdx fun idx step =>
-    let hypsBefore := step.goalBefore.hypotheses.filter (·.name.isDisplayableName)
-    let hypsAfter := match step.goalAfter with
-      | some g => g.hypotheses.filter (·.name.isDisplayableName)
-      | none => hypsBefore
+  let nodes : Array GraphNode := Id.run do
+    let mut result : Array GraphNode := #[]
+    for newIdx in [:keptIndices.size] do
+      let oldIdx := keptIndices[newIdx]!
+      let step := stepsArray[oldIdx]!
+      let hypsBefore := step.goalBefore.hypotheses.filter (·.name.isDisplayableName)
+      let hypsAfter := match step.goalAfter with
+        | some g => g.hypotheses.filter (·.name.isDisplayableName)
+        | none => hypsBefore
 
-    let hypIdsBefore : Std.HashSet String := Std.HashSet.ofArray (hypsBefore.map (·.id))
-    let newHypothesisIndices := Id.run do
-      let mut result : Array Nat := #[]
-      for h : i in [:hypsAfter.size] do
-        let hyp := hypsAfter[i]!
-        if !hypIdsBefore.contains hyp.id then
-          result := result.push i
-      return result
+      let hypIdsBefore : Std.HashSet String := Std.HashSet.ofArray (hypsBefore.map (·.id))
+      let newHypothesisIndices := Id.run do
+        let mut indices : Array Nat := #[]
+        for h : i in [:hypsAfter.size] do
+          let hyp := hypsAfter[i]!
+          if !hypIdsBefore.contains hyp.id then
+            indices := indices.push i
+        return indices
 
-    let goalsAfter := match step.goalAfter with
-      | some g => #[g.toGoalState]
-      | none => #[]
+      let goalsAfter := match step.goalAfter with
+        | some g => #[g.toGoalState]
+        | none => #[]
 
-    let rawStateBefore : TacticProofState := { goals := #[step.goalBefore.toGoalState], hypotheses := hypsBefore }
-    let rawStateAfter : TacticProofState := { goals := goalsAfter, hypotheses := hypsAfter }
-    let proofState := TacticProofState.diff rawStateBefore rawStateAfter
+      let rawStateBefore : TacticProofState := { goals := #[step.goalBefore.toGoalState], hypotheses := hypsBefore }
+      let rawStateAfter : TacticProofState := { goals := goalsAfter, hypotheses := hypsAfter }
+      let proofState := TacticProofState.diff rawStateBefore rawStateAfter
 
-    let childIds := (childrenOf[idx]?.getD []).toArray
-    let edges := childIds.map fun childId =>
-      { target := childId, label := none, kind := none, attributes := Json.mkObj [] : GraphEdge }
+      let childIds := (childrenOf[newIdx]?.getD []).toArray
+      let edges := childIds.map fun childId =>
+        { target := childId, label := none, kind := none, attributes := Json.mkObj [] : GraphEdge }
 
-    let nodeDiagnostics := extractDiagnosticsForRange diagnostics step.position
-    let hasError := nodeDiagnostics.any fun d => d.severity == .error
-    let isComplete := step.goalAfter.isNone && !hasError
+      let nodeDiagnostics := extractDiagnosticsForRange diagnostics step.position
+      let hasError := nodeDiagnostics.any fun d => d.severity == .error
+      let isComplete := step.goalAfter.isNone && !hasError
 
-    let metadata := Json.mkObj [
-      ("proof_state", toJson proofState),
-      ("is_complete", toJson isComplete),
-      ("new_hypothesis_indices", Json.arr (newHypothesisIndices.map fun i => toJson i)),
-      ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
-    ]
+      let metadata := Json.mkObj [
+        ("proof_state", toJson proofState),
+        ("is_complete", toJson isComplete),
+        ("new_hypothesis_indices", Json.arr (newHypothesisIndices.map fun i => toJson i)),
+        ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
+      ]
 
-    {
-      id := idx,
-      content := .plain step.tacticString,
-      kind := some "tactic",
-      position := step.position.start,
-      edges := edges,
-      parent := parentOf[idx]?.join,
-      depth := depths[idx]?.getD 0,
-      metadata := metadata,
-      diagnostics := nodeDiagnostics : GraphNode }
+      result := result.push {
+        id := newIdx,
+        content := .plain step.tacticString,
+        kind := some "tactic",
+        position := step.position.start,
+        edges := edges,
+        parent := newParentOf[newIdx]?.join,
+        depth := depths[newIdx]?.getD 0,
+        metadata := metadata,
+        diagnostics := nodeDiagnostics }
+    return result
 
   let rootCandidates := nodes.toList.filterMap fun n =>
     if n.parent.isNone then some n.id else none
@@ -177,8 +219,9 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
           bestPos := pos
     return best
 
-  let initialGoalType := stepsArray[0]?.map (·.goalBefore.type)
-  let initialHypotheses : Array LocalBinding := stepsArray[0]?.map (fun step =>
+  let firstStep : Option ExpandedStep := keptIndices[0]?.bind fun oi => stepsArray[oi]?
+  let initialGoalType := firstStep.map (·.goalBefore.type)
+  let initialHypotheses : Array LocalBinding := firstStep.map (fun step =>
     step.goalBefore.hypotheses.filterMap fun h =>
       if h.name.isEmpty || h.isProofTerm then none
       else some {
