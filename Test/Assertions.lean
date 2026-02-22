@@ -1,7 +1,7 @@
 import Lean
 import LeanPrism.Protocol
 
-namespace Tests.Assertions
+namespace Test.Assertions
 
 open LeanPrism
 
@@ -64,13 +64,13 @@ def printSection (title : String) : IO Unit := do
 def printSubsection (title : String) : IO Unit := do
   IO.println s!"\n  [{title}]"
 
-end Tests.Assertions
+end Test.Assertions
 
 /-! ## GenericDag Assertion Methods -/
 
 namespace LeanPrism.GenericDag
 
-open Tests.Assertions (containsSubstring)
+open Test.Assertions (containsSubstring)
 
 def assertNotEmpty (dag : GenericDag) (name : String) : IO Unit := do
   if dag.nodes.isEmpty then

@@ -1,19 +1,13 @@
 import Lean
 import LeanPrism
 import LeanPrism.Generator
-import Tests.Assertions
+import Test.Assertions
 
-namespace Tests.Unit.EffectFlow
+namespace Test.EffectFlow
 
 open Lean
 open LeanPrism LeanPrism.Generator
-open Tests.Assertions
-
-/-! ## Test Harness for EffectFlow Generator
-
-This module tests the full code path from elaboration to DAG generation
-for effectful monadic code.
--/
+open Test.Assertions
 
 def assertElaboratesAndProducesDag (name : String) (code : String) (line col : Nat) : IO GenericDag := do
   IO.println s!"\n  [{name}]"
@@ -25,9 +19,6 @@ def assertElaboratesAndProducesDag (name : String) (code : String) (line col : N
     IO.println s!"  ✓ DAG produced with {dag.nodes.size} nodes"
     return dag
 
-/-! ## Test Cases -/
-
-/-- Test 1: Simple Option monad with binds -/
 def testOptionMonad : IO Unit := do
   let code := "import Init
 def optionComputation (x : Nat) : Option Nat := do
@@ -41,7 +32,6 @@ def optionComputation (x : Nat) : Option Nat := do
   dag.assertNoDebruijnIndices "no de Bruijn indices"
   dag.assertMinNodeCount "has effect nodes" 2
 
-/-- Test 2: StateM with get and set -/
 def testStateMonad : IO Unit := do
   let code := "import Init
 def stateComputation : StateM Nat Nat := do
@@ -55,7 +45,6 @@ def stateComputation : StateM Nat Nat := do
   dag.assertNoDebruijnIndices "no de Bruijn indices"
   dag.assertMinNodeCount "has state effect nodes" 2
 
-/-- Test 3: IO monad -/
 def testIOMonad : IO Unit := do
   let code := "import Init
 def ioComputation : IO Unit := do
@@ -67,7 +56,6 @@ def ioComputation : IO Unit := do
   dag.assertValidParentRefs "valid parent refs"
   dag.assertNoDebruijnIndices "no de Bruijn indices"
 
-/-- Test 4: Multiple sequential binds -/
 def testSequentialBinds : IO Unit := do
   let code := "import Init
 def multipleBinds : Option Nat := do
@@ -82,7 +70,6 @@ def multipleBinds : Option Nat := do
   dag.assertNoDebruijnIndices "no de Bruijn indices"
   dag.assertMinNodeCount "has multiple bind nodes" 3
 
-/-- Test 5: Nested do-blocks -/
 def testNestedDoBlocks : IO Unit := do
   let code := "import Init
 def nestedDo : Option Nat := do
@@ -97,8 +84,6 @@ def nestedDo : Option Nat := do
   dag.assertValidParentRefs "valid parent refs"
   dag.assertNoDebruijnIndices "no de Bruijn indices"
 
-/-! ## Test Runner -/
-
 def runTests : IO Unit := do
   printSection "EffectFlow Tests"
 
@@ -110,4 +95,4 @@ def runTests : IO Unit := do
 
   IO.println "\n  All EffectFlow tests passed"
 
-end Tests.Unit.EffectFlow
+end Test.EffectFlow

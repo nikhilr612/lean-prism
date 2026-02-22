@@ -1,21 +1,13 @@
 import Lean
 import LeanPrism
 import LeanPrism.Generator
-import Tests.Assertions
+import Test.Assertions
 
-namespace Tests.Unit.DataFlow
+namespace Test.DataFlow
 
 open Lean
 open LeanPrism LeanPrism.Generator
-open Tests.Assertions
-
-/-! ## Test Harness for DataFlow Generator
-
-This module tests the full code path from elaboration to DAG generation,
-matching what the `print-json` CLI tool does.
--/
-
-/-! ## Test Assertions -/
+open Test.Assertions
 
 def assertElaboratesAndProducesDag (name : String) (code : String) (line col : Nat) : IO GenericDag := do
   IO.println s!"\n  [{name}]"
@@ -27,9 +19,6 @@ def assertElaboratesAndProducesDag (name : String) (code : String) (line col : N
     IO.println s!"  ✓ DAG produced with {dag.nodes.size} nodes"
     return dag
 
-/-! ## Test Cases -/
-
-/-- Test 1: Insert function with match + if-then-else -/
 def testInsertFunction : IO Unit := do
   let code := "import Init
 def insert (x : Nat) : List Nat -> List Nat
@@ -42,7 +31,6 @@ def insert (x : Nat) : List Nat -> List Nat
   dag.assertNoDebruijnIndices "no de Bruijn indices"
   dag.assertMinNodeCount "sufficient nodes for if-then-else structure" 2
 
-/-- Test 2: Simple let binding -/
 def testSimpleLetBinding : IO Unit := do
   let code := "import Init
 def compute (a b : Nat) : Nat :=
@@ -56,7 +44,6 @@ def compute (a b : Nat) : Nat :=
   dag.assertNoDebruijnIndices "no de Bruijn indices"
   dag.assertMinNodeCount "has binding nodes" 2
 
-/-- Test 3: Lambda with let binding -/
 def testLambdaWithLet : IO Unit := do
   let code := "import Init
 def withLambda : Nat -> Nat := fun x =>
@@ -68,7 +55,6 @@ def withLambda : Nat -> Nat := fun x =>
   dag.assertValidParentRefs "valid parent refs"
   dag.assertNoDebruijnIndices "no de Bruijn indices"
 
-/-- Test 4: Monadic do-block -/
 def testMonadicDoBlock : IO Unit := do
   let code := "import Init
 def computation (a : Nat) : Option Nat := do
@@ -82,7 +68,6 @@ def computation (a : Nat) : Option Nat := do
   dag.assertNoDebruijnIndices "no de Bruijn indices"
   dag.assertMinNodeCount "has monadic bind nodes" 2
 
-/-- Test 5: Match expression -/
 def testMatchExpression : IO Unit := do
   let code := "import Init
 def isZero (n : Nat) : Bool :=
@@ -95,8 +80,6 @@ def isZero (n : Nat) : Bool :=
   dag.assertValidParentRefs "valid parent refs"
   dag.assertNoDebruijnIndices "no de Bruijn indices"
 
-/-! ## Test Runner -/
-
 def runTests : IO Unit := do
   printSection "DataFlow Tests"
 
@@ -108,4 +91,4 @@ def runTests : IO Unit := do
 
   IO.println "\n  All DataFlow tests passed"
 
-end Tests.Unit.DataFlow
+end Test.DataFlow

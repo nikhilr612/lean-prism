@@ -60,6 +60,27 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
           goalAfter := some goalAfter
           hypothesisDependencies := step.hypothesisDependencies }
 
+/-- Steps at the same source range with the same tactic but different goals before
+    represent parallel applications of the same tactic (e.g. via `<;>`)
+    and should collapse into a single graph node. -/
+def computeMergeTarget (steps : Array ExpandedStep) : Array Nat := Id.run do
+  let mut target := Array.range steps.size
+  let mut groups : Std.HashMap (Lsp.Range × String) (Array Nat) := {}
+  for idx in [:steps.size] do
+    let step := steps[idx]!
+    let key := (step.position, step.tacticString)
+    let existing := (groups.get? key).getD #[]
+    groups := groups.insert key (existing.push idx)
+  for (_, members) in groups.toList do
+    if members.size > 1 then
+      let goalIds := members.map fun i => steps[i]!.goalBefore.mvarId
+      let hasDistinctGoals := goalIds.toList.eraseDups.length > 1
+      if hasDistinctGoals then
+        let representative := members[0]!
+        for i in [1:members.size] do
+          target := target.set! members[i]! representative
+  return target
+
 def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
     (blockName : Option String := none)
     (blockKind : Option String := none)
@@ -69,22 +90,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
   let expandedSteps := expandSteps steps
   let stepsArray := expandedSteps.toArray
 
-  let mergeTarget : Array Nat := Id.run do
-    let mut target := Array.range stepsArray.size
-    let mut groups : Std.HashMap (Nat × Nat × String) (Array Nat) := {}
-    for idx in [:stepsArray.size] do
-      let step := stepsArray[idx]!
-      let isNoOp := step.goalAfter.map (·.mvarId) == some step.goalBefore.mvarId
-      if isNoOp then
-        let key := (step.position.start.line, step.position.start.character, step.tacticString)
-        let existing := (groups.get? key).getD #[]
-        groups := groups.insert key (existing.push idx)
-    for (_, members) in groups.toList do
-      if members.size > 1 then
-        let representative := members[0]!
-        for i in [1:members.size] do
-          target := target.set! members[i]! representative
-    return target
+  let mergeTarget := computeMergeTarget stepsArray
 
   let (_, parentOf) : Std.HashMap MVarId Nat × Array (Option Nat) := Id.run do
     let mut goalToProducer : Std.HashMap MVarId Nat := {}

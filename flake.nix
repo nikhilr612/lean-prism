@@ -84,8 +84,8 @@
           '';
         };
 
-        # Use locally-built lean4-formatter — no flake rebuild on source changes.
-        # Requires: make -j -C ../lean4-formatter/build/release
+        # Use locally-built lean4 — no flake rebuild on source changes.
+        # Requires: make -j -C ../lean4/build/release
         local = pkgs.mkShell {
           packages = with pkgs; [
             claude-code-sandboxed
@@ -96,7 +96,7 @@
 
           shellHook = ''
             ln -sf ${sgconfigFile} sgconfig.yml
-            export PATH="$PWD/../lean4-formatter/build/release/stage1/bin:$PATH"
+            export PATH="$PWD/../lean4/build/release/stage1/bin:$PATH"
           '';
         };
       };

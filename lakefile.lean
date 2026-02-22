@@ -30,12 +30,12 @@ target «protocol-schema» pkg : System.FilePath := do
 /-! ## Test Libraries -/
 
 /-- Unit tests - no external dependencies -/
-lean_lib «Tests.Unit» where
-  globs := #[.one `Tests.Assertions, .submodules `Tests.Unit]
+lean_lib «Test» where
+  globs := #[.submodules `Test]
 
 /-- Run unit tests only (fast, no external dependencies) -/
 lean_exe «lean-prism-unit-tests» where
-  root := `Tests.Unit.Main
+  root := `Test.Main
   supportInterpreter := true
 
 

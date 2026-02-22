@@ -189,7 +189,7 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
   if changes.isEmpty then
     let nav : NavigationContext := { binderCache := pctx.binderCache, fileUri := pctx.fileUri }
     let mut result := acc
-    for goalId in tInfo.goalsBefore do
+    for goalId in tInfo.goalsAfter do
       let some goalBefore ← formatGoal ctx goalId nav | continue
       if result.allGoals.contains goalBefore then continue
       let noOpStep : ParsedStep := {
