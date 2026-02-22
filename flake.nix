@@ -72,7 +72,7 @@
       };
 
       devShells.${system} = {
-        default = pkgs.mkShell {
+        nix = pkgs.mkShell {
           packages = with pkgs; [
             claude-code-sandboxed
             lean4.packages.${system}.lake
@@ -86,7 +86,7 @@
 
         # Use locally-built lean4 — no flake rebuild on source changes.
         # Requires: make -j -C ../lean4/build/release
-        local = pkgs.mkShell {
+        default = pkgs.mkShell {
           packages = with pkgs; [
             claude-code-sandboxed
             ast-grep

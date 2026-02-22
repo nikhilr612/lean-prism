@@ -58,7 +58,7 @@ If you just want to get started right away and visualize your code, you can use 
 
 Screenshot of setup where the terminal is split into editor and `lean-tui`:
 
-![Example usage](./screenshot.png)
+![Example usage](https://codeberg.org/wvhulle/lean-prism/media/branch/main/screenshot.png)
 
 You are not required to use any editor in particular. In principle you could use VS Code or any other editor. But I recommend Neovim or Helix.
 
