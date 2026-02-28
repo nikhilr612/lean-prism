@@ -98,7 +98,8 @@ structure ExpandedStep where
   goalBefore : ParsedGoal
   goalAfter : Option ParsedGoal
   hypothesisDependencies : List String
-  elapsedNs : Nat := 0
+  elaborationTimeNs : Nat := 0
+  elaborationHeartbeats : Nat := 0
   deriving Inhabited
 
 /-- Expand steps so each resulting goal gets its own node -/
@@ -110,7 +111,8 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
          goalBefore := step.goalBefore
          goalAfter := none
          hypothesisDependencies := step.hypothesisDependencies
-         elapsedNs := step.elapsedNs }]
+         elaborationTimeNs := step.elaborationTimeNs
+         elaborationHeartbeats := step.elaborationHeartbeats }]
     else
       step.goalsAfter.map fun goalAfter =>
         { tacticString := step.tacticString
@@ -118,7 +120,8 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
           goalBefore := step.goalBefore
           goalAfter := some goalAfter
           hypothesisDependencies := step.hypothesisDependencies
-          elapsedNs := step.elapsedNs }
+          elaborationTimeNs := step.elaborationTimeNs
+          elaborationHeartbeats := step.elaborationHeartbeats }
 
 /-- Steps at the same source range with the same tactic but different goals before
     represent parallel applications of the same tactic (e.g. via `<;>`)
@@ -212,6 +215,15 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position) (
       result := result.set! newIdx depth
     return result
 
+  let excludingChildren (metric : ExpandedStep → Nat) : Array Nat :=
+    let inclusive := keptIndices.map fun oldIdx => metric stepsArray[oldIdx]!
+    inclusive.mapIdx fun newIdx total =>
+      let childTotal := ((childrenOf[newIdx]?.getD []).map fun c => inclusive[c]?.getD 0).foldl (· + ·) 0
+      total - childTotal
+
+  let selfTimeNs := excludingChildren (·.elaborationTimeNs)
+  let selfHeartbeats := excludingChildren (·.elaborationHeartbeats)
+
   let nodes : Array GraphNode := Id.run do
     let mut result : Array GraphNode := #[]
     for newIdx in [:keptIndices.size] do
@@ -251,8 +263,13 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position) (
         ("new_hypothesis_indices", Json.arr (newHypothesisIndices.map fun i => toJson i)),
         ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
       ]
-      let timingFields := if step.elapsedNs > 0 then [("elapsed_ns", toJson step.elapsedNs)] else []
-      let metadata := Json.mkObj (baseFields ++ timingFields)
+      let selfNs := selfTimeNs[newIdx]?.getD 0
+      let selfHb := selfHeartbeats[newIdx]?.getD 0
+      let metricsEntries :=
+        (if selfNs > 0 then [("tactic_self_elaboration_ns", toJson selfNs)] else []) ++
+        (if selfHb > 0 then [("tactic_self_elaboration_heartbeats", toJson selfHb)] else [])
+      let metricsFields := if metricsEntries.isEmpty then [] else [("metrics", Json.mkObj metricsEntries)]
+      let metadata := Json.mkObj (baseFields ++ metricsFields)
 
       result := result.push {
         id := newIdx,
