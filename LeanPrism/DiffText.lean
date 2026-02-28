@@ -59,12 +59,11 @@ private partial def collectFlatParts (fmt : Std.Format) : Array Std.Format :=
 private partial def formatToRichTextCore : Std.Format → RichText
   | .text s => .text s
   | .line => .text " "
-  | .nil => .text ""
-  | .align _ => .text ""
   | .nest _ inner => formatToRichTextCore inner
   | .group inner _ => wrapParts (collectFlatParts inner)
   | .tag _ inner => wrapParts (collectFlatParts inner)
   | .append a b => wrapParts (collectFlatParts a ++ collectFlatParts b)
+  | _ => .text ""
 where
   wrapParts (parts : Array Std.Format) : RichText :=
     match parts with

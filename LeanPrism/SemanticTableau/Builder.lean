@@ -98,6 +98,7 @@ structure ExpandedStep where
   goalBefore : ParsedGoal
   goalAfter : Option ParsedGoal
   hypothesisDependencies : List String
+  elapsedNs : Nat := 0
   deriving Inhabited
 
 /-- Expand steps so each resulting goal gets its own node -/
@@ -108,14 +109,16 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
          position := step.position
          goalBefore := step.goalBefore
          goalAfter := none
-         hypothesisDependencies := step.hypothesisDependencies }]
+         hypothesisDependencies := step.hypothesisDependencies
+         elapsedNs := step.elapsedNs }]
     else
       step.goalsAfter.map fun goalAfter =>
         { tacticString := step.tacticString
           position := step.position
           goalBefore := step.goalBefore
           goalAfter := some goalAfter
-          hypothesisDependencies := step.hypothesisDependencies }
+          hypothesisDependencies := step.hypothesisDependencies
+          elapsedNs := step.elapsedNs }
 
 /-- Steps at the same source range with the same tactic but different goals before
     represent parallel applications of the same tactic (e.g. via `<;>`)
@@ -242,12 +245,14 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position) (
 
       let isComplete := step.goalAfter.isNone
 
-      let metadata := Json.mkObj [
+      let baseFields := [
         ("proof_state", toJson proofState),
         ("is_complete", toJson isComplete),
         ("new_hypothesis_indices", Json.arr (newHypothesisIndices.map fun i => toJson i)),
         ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
       ]
+      let timingFields := if step.elapsedNs > 0 then [("elapsed_ns", toJson step.elapsedNs)] else []
+      let metadata := Json.mkObj (baseFields ++ timingFields)
 
       result := result.push {
         id := newIdx,
