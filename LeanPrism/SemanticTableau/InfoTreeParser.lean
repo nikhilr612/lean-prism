@@ -71,6 +71,7 @@ structure ParsedStep where
   goalsAfter              : List ParsedGoal
   hypothesisDependencies  : List String
   position                : Lsp.Range
+  elapsedNs               : Nat := 0
   deriving Inhabited
 
 structure ParseResult where
@@ -198,6 +199,7 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
         goalsAfter := [goalBefore]
         hypothesisDependencies := []
         position
+        elapsedNs := tInfo.elapsedNs
       }
       result := { steps := [noOpStep] ++ result.steps, allGoals := result.allGoals.insert goalBefore }
     return result
@@ -208,7 +210,8 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
   let newSteps := changes.filterMap fun c =>
     if existingGoals.elem c.goalBefore then none
     else some { tacticString, goalBefore := c.goalBefore, goalsAfter := c.goalsAfter,
-                hypothesisDependencies := c.hypothesisDependencies, position }
+                hypothesisDependencies := c.hypothesisDependencies, position,
+                elapsedNs := tInfo.elapsedNs }
   return { steps := newSteps ++ steps, allGoals }
 
 partial def visitNode (pctx : ParserContext) (ctx : ContextInfo) (info : Info) (results : List (Option ParseResult))
