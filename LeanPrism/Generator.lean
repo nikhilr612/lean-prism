@@ -117,7 +117,7 @@ def computeDag (tree : InfoTree) (position : Lsp.Position)
       if r.steps.isEmpty then
         return .ok { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [],
                       blockName := name, blockKind := blockKind }
-      return .ok (GenericDag.buildProof r.steps position name blockKind diagnostics)
+      return .ok (GenericDag.buildProof r.steps position ctx.fileMap name blockKind diagnostics)
   | .effectFlow =>
     LeanPrism.EffectFlow.computeEffectFlowDagPure tree position ctx.fileMap ctx.fileUri diagnostics
   | .dataFlow =>

@@ -13,7 +13,7 @@ open Lean Elab Server Meta
 open LeanPrism (getBlockNameFromContext getBlockKind GraphError)
 open LeanPrism.SearchExpression (CollectedTerm DagContext BinderCache collectTermsPositionsAndBinders findOutermostTerm findCurrentNodeId ppExprStr)
 open LeanPrism.DataFlow
-open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
+open LeanPrism.SemanticTableau (DiagnosticsArray assignDiagnosticsToNodes rangeOverlapsDiagnostic lspRangeByteSize?)
 open LeanPrism.DiffText (diffBindingsByKey)
 
 namespace LeanPrism.DataFlow
@@ -124,32 +124,22 @@ def buildChildrenMap (nodes : Array PrettyPrintedNode) : Std.HashMap Nat (Array 
     | none => map
 
 def toGraphNode (nodes : Array PrettyPrintedNode) (childrenMap : Std.HashMap Nat (Array (Nat × Nat)))
-    (diagnostics : DiagnosticsArray) (text : FileMap) (idx : Nat) (node : PrettyPrintedNode) : GraphNode :=
-  -- Get parent's bindings for diff computation
+    (text : FileMap) (idx : Nat) (node : PrettyPrintedNode) : GraphNode :=
   let parentBindings : List LocalBinding := node.parentIdx.bind (fun pid => nodes[pid]?) |>.map (·.bindings) |>.getD []
-  -- Compute diffed bindings
   let diffedBindings := diffBindingsByKey parentBindings.toArray node.bindings.toArray
   let edges := (childrenMap.get? idx |>.getD #[]).map fun (cid, strength) =>
     { target := cid, label := nodes[cid]?.map (·.kind.branchLabel) |>.join,
       kind := none, strength := some strength, attributes := Json.mkObj [] : GraphEdge }
-  -- Convert byte offset to LSP position
   let lspPos := node.position.map (fun off => text.utf8PosToLspPos ⟨off⟩) |>.getD ⟨0, 0⟩
   let lspEndPos := node.endPosition.map (fun off => text.utf8PosToLspPos ⟨off⟩)
-  let nodeRange : Lsp.Range := match node.position, node.endPosition with
-    | some start, some stop => { start := text.utf8PosToLspPos ⟨start⟩, «end» := text.utf8PosToLspPos ⟨stop⟩ }
-    | some start, none => let pos := text.utf8PosToLspPos ⟨start⟩; { start := pos, «end» := pos }
-    | _, _ => { start := lspPos, «end» := lspPos }
-  let nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
-  let hasError := nodeDiagnostics.any fun d => d.severity == .error
-  let isComplete := node.isComplete && !hasError
   { id := idx, content := .plain node.content, kind := s!"{node.kind}", position := lspPos,
     endPosition := lspEndPos,
     edges, parent := node.parentIdx, depth := node.parentIdx.map (· + 1) |>.getD 0,
     metadata := Json.mkObj [
       ("bindings", toJson diffedBindings),
-      ("expected_type", node.expectedType), ("is_complete", isComplete),
+      ("expected_type", node.expectedType), ("is_complete", node.isComplete),
       ("branch_label", node.kind.branchLabel.getD "") ],
-    diagnostics := nodeDiagnostics }
+    diagnostics := #[] }
 
 def extractInitialContext (bindings : List LocalBinding) : Array LocalBinding :=
   (bindings.filter fun b =>
@@ -172,7 +162,22 @@ def computeFunctionalDagPure (infoTree : InfoTree) (position : Lsp.Position)
 
   let ppNodes ← traversalResult.toArray.mapM (ppTraversedNode term lctx · nav)
   let childrenMap := buildChildrenMap ppNodes
-  let graphNodes := ppNodes.mapIdx (toGraphNode ppNodes childrenMap diagnostics ctx.fileMap)
+  let graphNodes := ppNodes.mapIdx (toGraphNode ppNodes childrenMap ctx.fileMap)
+  let nodeRanges : Array (Lsp.Range × Nat) := graphNodes.map fun node =>
+    let range : Lsp.Range := match node.endPosition with
+      | some endPos => { start := node.position, «end» := endPos }
+      | none => { start := node.position, «end» := node.position }
+    (range, node.depth)
+  let assignedDiags := assignDiagnosticsToNodes ctx.fileMap nodeRanges diagnostics
+  let graphNodes := graphNodes.mapIdx fun i node =>
+    let diags := assignedDiags[i]?.getD #[]
+    let hasError := diags.any fun d => d.severity == .error
+    let updatedMeta := if hasError then
+      match node.metadata with
+      | .obj fields => .obj (fields.insert "is_complete" (toJson false))
+      | other => other
+    else node.metadata
+    { node with diagnostics := diags, metadata := updatedMeta }
 
   let initialBindings := ppNodes[0]?.map (·.bindings) |>.getD []
 

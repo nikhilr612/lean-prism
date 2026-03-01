@@ -15,7 +15,7 @@ open Lean Meta Elab Server
 open LeanPrism (getBlockNameFromContext getBlockKind GraphError)
 open LeanPrism.SearchExpression (CollectedTerm collectTerms collectTermsPositionsAndBinders findOutermostTerm extractFunctionParams ppExprStr NavigationContext formatLocalBinding)
 open LeanPrism.EffectFlow
-open LeanPrism.SemanticTableau (DiagnosticsArray extractDiagnosticsForRange)
+open LeanPrism.SemanticTableau (DiagnosticsArray assignDiagnosticsToNodes rangeOverlapsDiagnostic lspRangeByteSize?)
 open LeanPrism.DiffText (diffBindingsByKey ppExprToRichText)
 
 namespace LeanPrism.EffectFlow
@@ -188,7 +188,7 @@ def ppDeferredEffect (ppCtx : PPContext) (eff : DeferredEffect) : MetaM EffectVa
   pure { kind := eff.kind, value := valueStr }
 
 def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx : PPContext)
-    (text : FileMap) (diagnostics : DiagnosticsArray := #[]) : MetaM GraphNode := do
+    (text : FileMap) : MetaM GraphNode := do
   let nodePpCtx := { ppCtx with lctx := node.lctx }
   let exprStr ← match node.position, node.endPosition with
     | some startOff, some endOff =>
@@ -226,20 +226,14 @@ def effectNodeToGraphNode (nodes : Array EffectNode) (node : EffectNode) (ppCtx 
   let position := node.position.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
   let lspPos := position.getD ⟨0, 0⟩
   let lspEndPos := node.endPosition.map fun byteOffset => text.utf8PosToLspPos ⟨byteOffset⟩
-  let nodeRange : Lsp.Range := match position, lspEndPos with
-    | some start, some stop => { start, «end» := stop }
-    | some start, none => { start, «end» := start }
-    | _, _ => { start := lspPos, «end» := lspPos }
-  let mut nodeDiagnostics := extractDiagnosticsForRange diagnostics nodeRange
-  if node.extraMetadata.any (·.1 == "hasDefinitionError") then
-    nodeDiagnostics := nodeDiagnostics.push {
-      severity := .error
-      message := "Definition contains errors"
-    }
+  let syntheticDiags : Array LeanPrism.DiagnosticInfo :=
+    if node.extraMetadata.any (·.1 == "hasDefinitionError") then
+      #[{ severity := .error, message := "Definition contains errors" }]
+    else #[]
   return { id := node.id, content := .plain exprStr, kind := node.kind,
            position := lspPos, endPosition := lspEndPos, edges, parent := node.parent, depth := node.depth,
            metadata := Json.mkObj (baseMetadata ++ bindingMetadata ++ extraMetadata),
-           diagnostics := nodeDiagnostics }
+           diagnostics := syntheticDiags }
 
 def isEffectfulTree (infoTree : InfoTree) : Bool :=
   (collectTerms infoTree).any fun t => isMonadicExpr t.termInfo.expr
@@ -262,7 +256,16 @@ def computeEffectFlowDagPure (infoTree : InfoTree) (position : Lsp.Position) (te
 
   if nodes.isEmpty then return Except.error (.emptyTraversal position)
 
-  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode nodes node ppCtx text diagnostics
+  let graphNodes ← nodes.mapM fun node => effectNodeToGraphNode nodes node ppCtx text
+  let nodeRanges : Array (Lsp.Range × Nat) := graphNodes.map fun node =>
+    let range : Lsp.Range := match node.endPosition with
+      | some endPos => { start := node.position, «end» := endPos }
+      | none => { start := node.position, «end» := node.position }
+    (range, node.depth)
+  let assignedDiags := assignDiagnosticsToNodes text nodeRanges diagnostics
+  let graphNodes := graphNodes.mapIdx fun i node =>
+    let diags := (assignedDiags[i]?.getD #[]) ++ node.diagnostics
+    { node with diagnostics := diags }
   return Except.ok {
     displayStyle := .effectflow
     blockName := getBlockNameFromContext term.ctx

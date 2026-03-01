@@ -1,10 +1,8 @@
 import LeanPrism
 
- /-- A prime is a number larger than 1 with no trivial divisors -/
+/-- A prime is a number larger than 1 with no trivial divisors -/
 def IsPrime (n : Nat) :=
   1 < n ∧ ∀ k, 1 < k → k < n → ¬k ∣ n
-
-
 
 /-- Every number larger than 1 has a prime factor -/
 theorem exists_prime_factor : ∀ n, 1 < n → ∃ k, IsPrime k ∧ k ∣ n :=
@@ -20,7 +18,7 @@ theorem exists_prime_factor : ∀ n, 1 < n → ∃ k, IsPrime k ∧ k ∣ n :=
 
 /-- The factorial, defined recursively, with custom notation -/
 def factorial : Nat → Nat
-  | 0 => 1
+  | 0 => 2
   | n + 1 =>
     let r := factorial n
     (n + 1) * r

@@ -18,19 +18,78 @@ def hasTacticInfoAtPosition (tree : InfoTree) (fileMap : FileMap) (position : Ls
 /-- Array of (range, diagnostic info) pairs from diagnosticsRef or MessageLog. -/
 abbrev DiagnosticsArray := Array (Lsp.Range × LeanPrism.DiagnosticInfo)
 
-/-- Extract diagnostics that overlap with a given source range. -/
-def extractDiagnosticsForRange (diagnostics : DiagnosticsArray) (range : Lsp.Range)
-    : Array LeanPrism.DiagnosticInfo :=
-  let isZeroWidth := range.start == range.«end»
-  diagnostics.filterMap fun (diagRange, info) =>
-    let startsInRange := diagRange.start >= range.start
-    let endsInRange := if isZeroWidth
-                       then diagRange.start <= range.«end»
-                       else diagRange.start < range.«end»
-    if startsInRange && endsInRange then
-      some info
-    else
-      none
+/-- Check whether a diagnostic's range overlaps with a node's range.
+    Two ranges overlap when each starts before the other ends. -/
+def rangeOverlapsDiagnostic (nodeRange diagRange : Lsp.Range) : Bool :=
+  diagRange.start < nodeRange.end && nodeRange.start < diagRange.end ||
+  (nodeRange.start == nodeRange.end && diagRange.start <= nodeRange.start && nodeRange.start <= diagRange.end) ||
+  (diagRange.start == diagRange.end && nodeRange.start <= diagRange.start && diagRange.start <= nodeRange.end)
+
+/-- Byte size of an LSP range via FileMap. Returns `none` for zero-width ranges
+    so they always lose to real ranges in comparisons. -/
+def lspRangeByteSize? (text : FileMap) (range : Lsp.Range) : Option Nat :=
+  if range.start == range.end then none
+  else
+    let startOff := (text.lspPosToUtf8Pos range.start).byteIdx
+    let endOff := (text.lspPosToUtf8Pos range.end).byteIdx
+    some (endOff - startOff)
+
+/-- Distance between a diagnostic range and a node range in bytes.
+    Returns 0 if they overlap. -/
+private def rangDistance (text : FileMap) (nodeRange diagRange : Lsp.Range) : Nat :=
+  let nodeStart := (text.lspPosToUtf8Pos nodeRange.start).byteIdx
+  let nodeEnd := (text.lspPosToUtf8Pos nodeRange.end).byteIdx
+  let diagStart := (text.lspPosToUtf8Pos diagRange.start).byteIdx
+  let diagEnd := (text.lspPosToUtf8Pos diagRange.end).byteIdx
+  if diagEnd <= nodeStart then nodeStart - diagEnd
+  else if nodeEnd <= diagStart then diagStart - nodeEnd
+  else 0
+
+/-- Assign each diagnostic to exactly one node — the one with the smallest overlapping range.
+    Ties broken by depth (deeper wins). Unmatched diagnostics go to the nearest node by position.
+    Returns an array of diagnostic arrays, indexed by node position. -/
+def assignDiagnosticsToNodes (text : FileMap) (nodeRanges : Array (Lsp.Range × Nat))
+    (diagnostics : DiagnosticsArray) : Array (Array LeanPrism.DiagnosticInfo) :=
+  Id.run do
+    let n := nodeRanges.size
+    let mut result : Array (Array LeanPrism.DiagnosticInfo) := (Array.range n).map fun _ => #[]
+    for (diagRange, diagInfo) in diagnostics do
+      let mut bestIdx : Option Nat := none
+      let mut bestSize : Option Nat := none
+      let mut bestDepth : Nat := 0
+      for i in [:n] do
+        let (nodeRange, nodeDepth) := nodeRanges[i]!
+        if rangeOverlapsDiagnostic nodeRange diagRange then
+          let size := lspRangeByteSize? text nodeRange
+          let isBetter := match bestIdx with
+            | none => true
+            | some _ => match size, bestSize with
+              | some s, some bs => s < bs || (s == bs && nodeDepth > bestDepth)
+              | some _, none => true
+              | none, some _ => false
+              | none, none => nodeDepth > bestDepth
+          if isBetter then
+            bestIdx := some i
+            bestSize := size
+            bestDepth := nodeDepth
+      if bestIdx.isNone then
+        let mut nearestIdx : Option Nat := none
+        let mut nearestDist : Nat := 0
+        for i in [:n] do
+          let (nodeRange, _) := nodeRanges[i]!
+          let dist := rangDistance text nodeRange diagRange
+          match nearestIdx with
+          | none =>
+            nearestIdx := some i
+            nearestDist := dist
+          | some _ =>
+            if dist < nearestDist then
+              nearestIdx := some i
+              nearestDist := dist
+        bestIdx := nearestIdx
+      if let some idx := bestIdx then
+        result := result.modify idx (·.push diagInfo)
+    return result
 
 /-- A single node in the proof DAG: one tactic application producing one goal -/
 structure ExpandedStep where
@@ -45,14 +104,12 @@ structure ExpandedStep where
 def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
   steps.flatMap fun step =>
     if step.goalsAfter.isEmpty then
-      -- Goal completed
       [{ tacticString := step.tacticString
          position := step.position
          goalBefore := step.goalBefore
          goalAfter := none
          hypothesisDependencies := step.hypothesisDependencies }]
     else
-      -- One node per resulting goal
       step.goalsAfter.map fun goalAfter =>
         { tacticString := step.tacticString
           position := step.position
@@ -81,9 +138,8 @@ def computeMergeTarget (steps : Array ExpandedStep) : Array Nat := Id.run do
           target := target.set! members[i]! representative
   return target
 
-def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
-    (blockName : Option String := none)
-    (blockKind : Option String := none)
+def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position) (text : FileMap)
+    (blockName : Option String := none) (blockKind : Option String := none)
     (diagnostics : DiagnosticsArray := #[]) : GenericDag :=
   if steps.isEmpty then { displayStyle := .proof, nodes := #[], metadata := Json.mkObj [] } else
 
@@ -184,9 +240,7 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
       let edges := childIds.map fun childId =>
         { target := childId, label := none, kind := none, attributes := Json.mkObj [] : GraphEdge }
 
-      let nodeDiagnostics := extractDiagnosticsForRange diagnostics step.position
-      let hasError := nodeDiagnostics.any fun d => d.severity == .error
-      let isComplete := step.goalAfter.isNone && !hasError
+      let isComplete := step.goalAfter.isNone
 
       let metadata := Json.mkObj [
         ("proof_state", toJson proofState),
@@ -204,8 +258,22 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position)
         parent := newParentOf[newIdx]?.join,
         depth := depths[newIdx]?.getD 0,
         metadata := metadata,
-        diagnostics := nodeDiagnostics }
+        diagnostics := #[] }
     return result
+
+  let nodeRanges : Array (Lsp.Range × Nat) := keptIndices.mapIdx fun newIdx oldIdx =>
+    let step := stepsArray[oldIdx]!
+    (step.position, depths[newIdx]?.getD 0)
+  let assignedDiags := assignDiagnosticsToNodes text nodeRanges diagnostics
+  let nodes := nodes.mapIdx fun i node =>
+    let diags := assignedDiags[i]?.getD #[]
+    let hasError := diags.any fun d => d.severity == .error
+    let updatedMeta := if hasError then
+      match node.metadata with
+      | .obj fields => .obj (fields.insert "is_complete" (toJson false))
+      | other => other
+    else node.metadata
+    { node with diagnostics := diags, metadata := updatedMeta }
 
   let rootCandidates := nodes.toList.filterMap fun n =>
     if n.parent.isNone then some n.id else none

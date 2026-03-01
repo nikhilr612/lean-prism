@@ -12,7 +12,6 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    lean4.url = "github:wvhulle/lean4";
     lean4-nix.url = "github:lenianiva/lean4-nix";
   };
 
@@ -20,7 +19,6 @@
     {
       self,
       nixpkgs,
-      lean4,
       lean4-nix,
     }:
     let
@@ -28,9 +26,9 @@
       pkgs = import nixpkgs { inherit system; };
 
       lake2nix = pkgs.callPackage lean4-nix.lake {
-        lean = {
-          lean-all = lean4.packages.${system}.lake;
-        };
+        # lean = {
+        #   lean-all = lean4.packages.${system}.lake;
+        # };
       };
     in
     {
@@ -41,7 +39,7 @@
 
       devShells.${system}.default = pkgs.mkShell {
         packages = [
-          lean4.packages.${system}.lake
+          pkgs.elan
         ];
       };
     };
