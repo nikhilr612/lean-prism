@@ -11,7 +11,7 @@ import LeanPrism.SemanticTableau.Builder
 
 open Lean Elab Server Lsp JsonRpc
 open Lean.Server.FileWorker Lean.Server.Snapshots
-open LeanPrism (ensureTuiServer GraphError)
+open LeanPrism (ensureTuiServer tuiServerRef GraphError)
 open LeanPrism.Generator (DagContext)
 open LeanPrism.SemanticTableau (DiagnosticsArray)
 
@@ -19,6 +19,8 @@ deriving instance FromJson for Lsp.DocumentHighlightKind
 deriving instance FromJson for Lsp.DocumentHighlight
 
 namespace LeanPrism
+
+initialize lastCursorPositionRef : IO.Ref (Std.HashMap String Lsp.Position) ← IO.mkRef {}
 
 /--  Uses `toDiagnostic` to strip interactive elements from the message. -/
 def convertDiagnostic (diag : Widget.InteractiveDiagnostic) : LeanPrism.DiagnosticInfo :=
@@ -62,6 +64,7 @@ builtin_initialize
 def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Unit) := do
   let doc ← RequestM.readDoc
   let uri := doc.meta.uri
+  lastCursorPositionRef.modify (·.insert (toString uri) position)
   let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
 
   -- Broadcast file focus notification (allows TUI to immediately switch files)
@@ -120,5 +123,48 @@ builtin_initialize
     fun params prevTask => do
       let _ ← broadcastGraphAtPosition params.position
       return prevTask
+
+private def treeRootRange? : Elab.InfoTree → Option Lean.Syntax.Range
+  | .context _ inner => treeRootRange? inner
+  | .node info _ => info.stx.getRangeWithTrailing? (canonicalOnly := true)
+  | _ => none
+
+def computeGraphFromTrees
+    (trees : Array Elab.InfoTree) (position : Lsp.Position)
+    (docMeta : DocumentMeta)
+    (interactiveDiags : Array Widget.InteractiveDiagnostic)
+    : IO (Except GraphError GenericDag) := do
+  let ctx : DagContext := { fileMap := docMeta.text, fileUri := docMeta.uri }
+  let diagnostics : DiagnosticsArray := interactiveDiags.map fun diag =>
+    (diag.range, convertDiagnostic diag)
+  let hoverPos := docMeta.text.lspPosToUtf8Pos position
+  let mut lastError : Option GraphError := none
+  for tree in trees do
+    match treeRootRange? tree with
+    | some range =>
+      if !docMeta.text.rangeContainsHoverPos range hoverPos then continue
+    | none => continue
+    let some ci := tree.foldInfo (init := none) fun ctx _ _ => some ctx
+      | continue
+    match ← ci.runMetaM {} (Generator.computeDag tree position ctx diagnostics) with
+    | .ok dag => return .ok dag
+    | .error e => lastError := some e
+  match lastError with
+  | some e => return .error e
+  | none => return .error .noTreesAvailable
+
+builtin_initialize
+  Lean.Server.FileWorker.registerOnDocumentReported fun docMeta diags trees => do
+    let positions ← lastCursorPositionRef.get
+    let some position := positions.get? (toString docMeta.uri)
+      | return
+    let some srv ← tuiServerRef.get
+      | return
+    let _ ← ServerTask.IO.asTask do
+      match ← computeGraphFromTrees trees position docMeta diags with
+      | .ok dag =>
+        srv.broadcast (.dag (uri := docMeta.uri) (position := position) (dag := some dag))
+      | .error e =>
+        srv.broadcast (.error (error := toString e))
 
 end LeanPrism
