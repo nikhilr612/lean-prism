@@ -18,37 +18,22 @@
         "type": "github"
       }
     },
-    "jail-nix": {
-      "locked": {
-        "lastModified": 1770418571,
-        "narHash": "sha256-EzQUbe1gwW/xpJoMuMeblWcjAEF+F92cz/enz0Mz/qo=",
-        "owner": "~alexdavid",
-        "repo": "jail.nix",
-        "rev": "c141cf8cc68617625b4a28a7d8ce0a35904815d5",
-        "type": "sourcehut"
-      },
-      "original": {
-        "owner": "~alexdavid",
-        "repo": "jail.nix",
-        "type": "sourcehut"
-      }
-    },
     "lean4": {
       "inputs": {
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1771607438,
-        "narHash": "sha256-b+8CCKV9kvwmTkdUrFBVuRjbY420BIkxg2Fbbr7KzBg=",
-        "ref": "refs/heads/lean4-formatter",
-        "rev": "d245f9abbe36fc83ff49bf5ea7f721cd8ceae2e5",
-        "revCount": 39229,
-        "type": "git",
-        "url": "file:///home/wvhulle/Code/lean4-formatter"
+        "lastModified": 1775497094,
+        "narHash": "sha256-PswU4lTMPR7biUMe+v5xpemavIfPjB70P2aH4T1qYSI=",
+        "owner": "wvhulle",
+        "repo": "lean4",
+        "rev": "6c569697265fb185c9dcbd333cde37792dd74cb4",
+        "type": "github"
       },
       "original": {
-        "type": "git",
-        "url": "file:///home/wvhulle/Code/lean4-formatter"
+        "owner": "wvhulle",
+        "repo": "lean4",
+        "type": "github"
       }
     },
     "lean4-nix": {
@@ -133,47 +118,11 @@
         "type": "github"
       }
     },
-    "nixpkgs_4": {
-      "locked": {
-        "lastModified": 1769170682,
-        "narHash": "sha256-oMmN1lVQU0F0W2k6OI3bgdzp2YOHWYUAw79qzDSjenU=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "c5296fdd05cfa2c187990dd909864da9658df755",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "nixos-unstable",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
     "root": {
       "inputs": {
-        "jail-nix": "jail-nix",
         "lean4": "lean4",
         "lean4-nix": "lean4-nix",
-        "nixpkgs": "nixpkgs_3",
-        "tree-sitter-lean": "tree-sitter-lean"
-      }
-    },
-    "tree-sitter-lean": {
-      "inputs": {
-        "nixpkgs": "nixpkgs_4"
-      },
-      "locked": {
-        "lastModified": 1771510438,
-        "narHash": "sha256-lZlx4P0P+PO+jJSVmh7ot3BQzWSgZcutVa0NUTpt24Y=",
-        "owner": "wvhulle",
-        "repo": "tree-sitter-lean",
-        "rev": "5e592740d7e42a1a17693413e3212b5f3bb127e1",
-        "type": "github"
-      },
-      "original": {
-        "owner": "wvhulle",
-        "repo": "tree-sitter-lean",
-        "type": "github"
+        "nixpkgs": "nixpkgs_3"
       }
     }
   },
