@@ -2,6 +2,7 @@ import Test.DataFlow
 import Test.EffectFlow
 import Test.Diagnostics
 import Test.SemanticTableau
+import Test.TreeFiltering
 
 def main : IO Unit := do
   IO.println "LeanPrism Unit Tests"
@@ -10,6 +11,7 @@ def main : IO Unit := do
   Test.DataFlow.runTests
   Test.EffectFlow.runTests
   Test.Diagnostics.runTests
+  Test.TreeFiltering.runTests
 
   IO.println "\n══════════════════════════════════════════════════════════════"
   IO.println "  All unit tests passed"
