@@ -1,10 +1,10 @@
 import Lean
-import Std.Internal.Async
+import Std.Async
 import LeanPrism.Protocol
 
 open Lean
 open Std.Net
-open Std.Internal.IO.Async
+open Std Std.Async
 
 namespace LeanPrism
 

@@ -31,8 +31,8 @@ def convertDiagnostic (diag : Widget.InteractiveDiagnostic) : LeanPrism.Diagnost
 
 /-- Get all diagnostics from the document's accumulated diagnostics. -/
 def collectAllDiagnostics (doc : EditableDocument) : IO DiagnosticsArray := do
-  let interactiveDiags ← doc.diagnosticsRef.get
-  return interactiveDiags.map fun diag =>
+  let interactiveDiags ← doc.collectCurrentDiagnostics
+  return interactiveDiags.toArray.map fun diag =>
     let info := convertDiagnostic diag
     (diag.range, info)
 

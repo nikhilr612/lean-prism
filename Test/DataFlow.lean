@@ -60,7 +60,7 @@ def testMonadicDoBlock : IO Unit := do
 def computation (a : Nat) : Option Nat := do
   let x <- some a
   let y <- some (x + 1)
-  pure y
+  pure (x + y)
 "
   let dag ← assertElaboratesAndProducesDag "monadic do-block" code 3 5
   dag.assertNotEmpty "DAG not empty"

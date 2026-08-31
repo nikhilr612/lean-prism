@@ -23,9 +23,7 @@ structure ElaborationResult where
 def ElaborationResult.succeeded (result : ElaborationResult) : Bool :=
   !result.messages.hasErrors
 
-/-- Convert MessageLog to DiagnosticsArray format for use with Builder.
-    This is used by standalone elaboration (print-json) where we have direct
-    access to the MessageLog rather than the LSP server's diagnosticsRef. -/
+/-- Convert MessageLog to DiagnosticsArray format for use with Builder. -/
 def messageLogToDiagnosticsArray (messages : MessageLog) : IO (Array (Lsp.Range × LeanPrism.DiagnosticInfo)) := do
   messages.toList.toArray.mapM fun msg => do
     -- Convert 1-indexed Lean positions to 0-indexed LSP positions
@@ -53,6 +51,7 @@ partial def processCommandsUntil (target : String.Pos.Raw) : Frontend.FrontendM 
 /-- Elaborate a Lean file up to `position` and return the result with InfoTrees. -/
 def elaborateFile (filePath : System.FilePath) (position : Lsp.Position) : IO ElaborationResult := do
   let code ← IO.FS.readFile filePath
+  unsafe Lean.enableInitializersExecution
   Lean.initSearchPath (← Lean.findSysroot)
   let inputCtx := Parser.mkInputContext code filePath.toString
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
@@ -77,6 +76,7 @@ def elaborateFile (filePath : System.FilePath) (position : Lsp.Position) : IO El
 
 /-- Elaborate Lean source code from a string. -/
 def elaborateCode (code : String) (fileName : String := "<input>") : IO ElaborationResult := do
+  unsafe Lean.enableInitializersExecution
   Lean.initSearchPath (← Lean.findSysroot)
   let inputCtx := Parser.mkInputContext code fileName
   let (header, parserState, messages) ← Parser.parseHeader inputCtx

@@ -25,12 +25,30 @@ You are supposed to import `LeanPrism` in your user project's `lakefile.toml` li
 [[require]]
 name = "LeanPrism"
 git = "https://codeberg.org/wvhulle/lean-prism.git"
-rev = "main"
+rev = "lean-v4.33"
 ```
+
+Pick the `rev` that matches the `lean-toolchain` of *your* project:
+
+| Your `lean-toolchain` | LeanPrism `rev` |
+| --- | --- |
+| `leanprover/lean4:v4.33.0` | `lean-v4.33` |
+| `leanprover/lean4:v4.28.0-rc1` | `lean-v4.28` |
+
+Lake compiles every dependency with the **root** project's toolchain, so
+LeanPrism's own `lean-toolchain` is ignored when it is used as a library.
+LeanPrism reaches into unstable compiler and `Std` internals to expose proof
+state, and those move between releases, so a given LeanPrism revision works with
+exactly one Lean minor version. Using a `rev` that does not match your toolchain
+produces errors such as `object file '.../Std/Internal/Async.olean' does not
+exist`.
+
+`rev = "main"` tracks whichever Lean version `main` currently targets and will
+break when that moves; prefer a `lean-v*` branch.
 
 ## Updates
 
-Normally, this should suffice when you use this project as a library and want to update to the latest commit.
+Within a release branch, this suffices to move to the latest commit.
 
 ```bash
 lake update
@@ -44,12 +62,15 @@ lake update
 lake build
 ```
 
+When you upgrade your project to a new Lean release, change the `rev` to the
+matching branch from the table above before running `lake update`.
+
 ## Usage
 
 Print a JSON representation of your proof or program by specifying file and location:
 
 ```bash
-lake exe print-json Demo/Sorting.lean 3:15
+lake exe print-json Demo/Sorting.lean 5:20
 ```
 
 You can import this project to visualize proofs interactively but you will need something that can make use of the additional TCP port.

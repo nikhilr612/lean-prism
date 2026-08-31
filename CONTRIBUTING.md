@@ -39,7 +39,7 @@ Follow the JSON schema in this repository closely when writing code. Open an iss
 You can debug graph generation using the binary:
 
 ```bash
-lake exe print-json Demo/Sorting.lean 3:15
+lake exe print-json Demo/Sorting.lean 5:20
 ```
 
 This will print JSON to standard output of the graph that would be sent over TCP.
@@ -47,7 +47,7 @@ This will print JSON to standard output of the graph that would be sent over TCP
 Are you a Nu user?
 
 ```bash
-lake exe print-json Demo/Sorting.lean 3:15 | from json | explore
+lake exe print-json Demo/Sorting.lean 5:20 | from json | explore
 ```
 
 ### Tracing
@@ -61,6 +61,29 @@ set_option trace.LeanPrism.dag true
 ```
 
 Traces appear in the Lean infoview in VSCode or in elaboration messages.
+
+
+## Supporting a New Lean Release
+
+Lake builds dependencies with the **root** project's toolchain and Lean imports
+cannot be conditional, so one revision works with exactly one Lean minor
+version. Each minor gets a `lean-v<minor>` branch, so fixes can be backported.
+
+To move `main` to a new release:
+
+1. `jj bookmark create lean-v<old> -r main && jj git push --bookmark lean-v<old>`
+2. `elan toolchain install leanprover/lean4:v<new>.0`, write it to
+   `lean-toolchain`, then `lake update`.
+3. Build and fix the breakage. The unstable surface is `Std.Async` in
+   `LeanPrism/TcpServer.lean`, `Lean.Server.*` and `Lean.Widget` in
+   `LeanPrism/LspServer.lean`, `Lean.Elab.Frontend` in
+   `LeanPrism/Elaboration.lean`, and InfoTree traversal in
+   `LeanPrism/SemanticTableau/InfoTreeParser.lean`. The installed toolchain's
+   `src/lean/` is the reference.
+4. Elaborator changes alter graphs without breaking the build, so run `lake test`
+   and check `lake exe print-json`, not just `lake build`.
+5. Cut `lean-v<new>`, update the table in [`README.md`](./README.md), and build a
+   throwaway downstream project pinning the new toolchain.
 
 
 ## Refactoring
