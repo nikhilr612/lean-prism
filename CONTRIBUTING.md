@@ -63,6 +63,19 @@ set_option trace.LeanPrism.dag true
 Traces appear in the Lean infoview in VSCode or in elaboration messages.
 
 
+## Continuous Integration
+
+Woodpecker (`.woodpecker/build.yaml`) builds each flake check in its own step.
+Run them all locally with:
+
+```bash
+nix flake check -L
+```
+
+lean4-nix has no manifest for `v4.28.0-rc1`, so it is vendored in
+`lean-toolchain-manifests/`.
+
+
 ## Refactoring
 
 For writing YAML based AST-Grep rules you can use:
