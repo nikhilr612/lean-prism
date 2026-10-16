@@ -11,16 +11,16 @@
   description = "Lean Prism";
 
   inputs = {
+    lean4.url = "github:wvhulle/lean4";
     lean4-nix.url = "github:lenianiva/lean4-nix";
     nixpkgs.follows = "lean4-nix/nixpkgs";
-    weir.url = "git+https://codeberg.org/wvhulle/weir";
   };
 
   outputs =
     {
       nixpkgs,
+      lean4,
       lean4-nix,
-      weir,
       ...
     }:
     let
@@ -28,14 +28,37 @@
 
       pluginFileName = "liblean_x2dprism_LeanPrism_shared.so";
 
-      inherit
-        (weir.lib.leanProject {
-          src = ./.;
-          inherit nixpkgs lean4-nix system;
-        })
-        pkgs
-        buildLakeTargets
-        ;
+      pkgs = import nixpkgs { inherit system; };
+
+      forkLean = lean4.packages.${system}.lake;
+
+      lake2nix = pkgs.callPackage lean4-nix.lake {
+        lean.lean-all = forkLean;
+      };
+
+      lakeDeps = lake2nix.buildDeps { src = ./.; };
+
+      buildLakeTargets =
+        {
+          name,
+          targets,
+          lakeArtifacts ? null,
+          afterBuild ? "",
+        }:
+        lake2nix.mkPackage (
+          {
+            inherit name lakeDeps;
+            src = ./.;
+            installArtifacts = true;
+            buildPhase = ''
+              runHook preBuild
+              lake build ${targets}
+              ${afterBuild}
+              runHook postBuild
+            '';
+          }
+          // pkgs.lib.optionalAttrs (lakeArtifacts != null) { inherit lakeArtifacts; }
+        );
 
       lean-prism-library = buildLakeTargets {
         name = "lean-prism-library";
@@ -82,15 +105,27 @@
       };
 
       devShells.${system} = rec {
-        managed-stock = pkgs.mkShell {
-          packages = [ pkgs.lean.lean-all ];
+        managed-fork = pkgs.mkShell {
+          packages = [ forkLean ];
         };
 
         unmanaged-vanilla = pkgs.mkShell {
           packages = [ pkgs.elan ];
         };
 
-        default = managed-stock;
+        unmanaged-fork = pkgs.mkShell {
+          packages = with pkgs; [
+            gcc
+            llvmPackages.bintools
+          ];
+
+          shellHook = ''
+            export ELAN=""
+            export PATH="$PWD/../lean4/build/release/bin:$PATH"
+          '';
+        };
+
+        default = unmanaged-fork;
       };
     };
 }
