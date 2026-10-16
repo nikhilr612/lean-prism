@@ -64,7 +64,7 @@ Lake builds dependencies with the toolchain of the root project, so the `lean-to
 
 Avoid `rev = "main"`. It follows whatever Lean version `main` currently targets.
 
-The [lean-v4.31-fork-wvhulle](https://codeberg.org/wvhulle/lean-prism/src/branch/lean-v4.31-fork-wvhulle) branch builds against [a patched Lean 4.31](https://github.com/wvhulle/lean4). It adds per-tactic elaboration time and heartbeats to the proof graph, and sends a new graph when the server finishes checking a document instead of waiting for the cursor to move. Your project needs the same patched toolchain to use it. Timing values are not shown yet, because Lean-Prism reads `TacticInfo` fields that the patched Lean names differently.
+The [lean-v4.31-fork-wvhulle](https://codeberg.org/wvhulle/lean-prism/src/branch/lean-v4.31-fork-wvhulle) branch builds against [a patched Lean 4.31](https://github.com/wvhulle/lean4). It adds the elaboration time of each tactic to the proof graph, and sends a new graph when the server finishes checking a document instead of waiting for the cursor to move. Your project needs the same patched toolchain to use it. Heartbeats per tactic are not shown yet, because the patched Lean does not record them.
 
 ## Updating
 
