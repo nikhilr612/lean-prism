@@ -1,10 +1,10 @@
 when:
   - event: [push, pull_request, manual]
     branch:
-      exclude: [fork]
+      exclude: [lean-fork-wvhulle]
   - event: tag
     ref:
-      exclude: refs/tags/*-fork
+      exclude: refs/tags/*-lean-fork-wvhulle
 
 variables:
   - &build_flake_check_named_after_step
