@@ -6,7 +6,6 @@ import LeanPrism.GraphError
 import LeanPrism.SearchExpression
 import LeanPrism.SemanticTableau.DiffComputation
 import LeanPrism.NameUtils
-import LeanPrism.TacticTiming
 
 open Lean Elab Server Lean.Elab
 open LeanPrism (GraphError)
@@ -72,8 +71,7 @@ structure ParsedStep where
   goalsAfter              : List ParsedGoal
   hypothesisDependencies  : List String
   position                : Lsp.Range
-  elaborationTimeNs       : Nat := 0
-  elaborationHeartbeats   : Nat := 0
+  elaborationTimeNs       : Nat
   deriving Inhabited
 
 structure ParseResult where
@@ -201,8 +199,7 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
         goalsAfter := [goalBefore]
         hypothesisDependencies := []
         position
-        elaborationTimeNs := tacticElaborationTimeNs tInfo
-        elaborationHeartbeats := tacticElaborationHeartbeats tInfo
+        elaborationTimeNs := tInfo.elapsedNs
       }
       result := { steps := [noOpStep] ++ result.steps, allGoals := result.allGoals.insert goalBefore }
     return result
@@ -214,8 +211,7 @@ partial def parseTacticInfo (pctx : ParserContext) (ctx : ContextInfo) (info : I
     if existingGoals.elem c.goalBefore then none
     else some { tacticString, goalBefore := c.goalBefore, goalsAfter := c.goalsAfter,
                 hypothesisDependencies := c.hypothesisDependencies, position,
-                elaborationTimeNs := tacticElaborationTimeNs tInfo,
-                elaborationHeartbeats := tacticElaborationHeartbeats tInfo }
+                elaborationTimeNs := tInfo.elapsedNs }
   return { steps := newSteps ++ steps, allGoals }
 
 partial def visitNode (pctx : ParserContext) (ctx : ContextInfo) (info : Info) (results : List (Option ParseResult))

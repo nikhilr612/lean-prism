@@ -98,8 +98,7 @@ structure ExpandedStep where
   goalBefore : ParsedGoal
   goalAfter : Option ParsedGoal
   hypothesisDependencies : List String
-  elaborationTimeNs : Nat := 0
-  elaborationHeartbeats : Nat := 0
+  elaborationTimeNs : Nat
   deriving Inhabited
 
 /-- Expand steps so each resulting goal gets its own node -/
@@ -111,8 +110,7 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
          goalBefore := step.goalBefore
          goalAfter := none
          hypothesisDependencies := step.hypothesisDependencies
-         elaborationTimeNs := step.elaborationTimeNs
-         elaborationHeartbeats := step.elaborationHeartbeats }]
+         elaborationTimeNs := step.elaborationTimeNs }]
     else
       step.goalsAfter.map fun goalAfter =>
         { tacticString := step.tacticString
@@ -120,8 +118,7 @@ def expandSteps (steps : List ParsedStep) : List ExpandedStep :=
           goalBefore := step.goalBefore
           goalAfter := some goalAfter
           hypothesisDependencies := step.hypothesisDependencies
-          elaborationTimeNs := step.elaborationTimeNs
-          elaborationHeartbeats := step.elaborationHeartbeats }
+          elaborationTimeNs := step.elaborationTimeNs }
 
 /-- Steps at the same source range with the same tactic but different goals before
     represent parallel applications of the same tactic (e.g. via `<;>`)
@@ -215,14 +212,10 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position) (
       result := result.set! newIdx depth
     return result
 
-  let excludingChildren (metric : ExpandedStep → Nat) : Array Nat :=
-    let inclusive := keptIndices.map fun oldIdx => metric stepsArray[oldIdx]!
-    inclusive.mapIdx fun newIdx total =>
-      let childTotal := ((childrenOf[newIdx]?.getD []).map fun c => inclusive[c]?.getD 0).foldl (· + ·) 0
-      total - childTotal
-
-  let selfTimeNs := excludingChildren (·.elaborationTimeNs)
-  let selfHeartbeats := excludingChildren (·.elaborationHeartbeats)
+  let inclusiveTimeNs := keptIndices.map fun oldIdx => stepsArray[oldIdx]!.elaborationTimeNs
+  let selfTimeNs := inclusiveTimeNs.mapIdx fun newIdx total =>
+    let childrenTimeNs := ((childrenOf[newIdx]?.getD []).map fun c => inclusiveTimeNs[c]?.getD 0).foldl (· + ·) 0
+    total - childrenTimeNs
 
   let nodes : Array GraphNode := Id.run do
     let mut result : Array GraphNode := #[]
@@ -263,13 +256,8 @@ def GenericDag.buildProof (steps : List ParsedStep) (cursorPos : Lsp.Position) (
         ("new_hypothesis_indices", Json.arr (newHypothesisIndices.map fun i => toJson i)),
         ("hypothesis_dependencies", Json.arr (step.hypothesisDependencies.toArray.map fun s => Json.str s)),
       ]
-      let selfNs := selfTimeNs[newIdx]?.getD 0
-      let selfHb := selfHeartbeats[newIdx]?.getD 0
-      let metricsEntries :=
-        (if selfNs > 0 then [("tactic_self_elaboration_ns", toJson selfNs)] else []) ++
-        (if selfHb > 0 then [("tactic_self_elaboration_heartbeats", toJson selfHb)] else [])
-      let metricsFields := if metricsEntries.isEmpty then [] else [("metrics", Json.mkObj metricsEntries)]
-      let metadata := Json.mkObj (baseFields ++ metricsFields)
+      let metrics := Json.mkObj [("tactic_self_elaboration_ns", toJson selfTimeNs[newIdx]!)]
+      let metadata := Json.mkObj (baseFields ++ [("metrics", metrics)])
 
       result := result.push {
         id := newIdx,
