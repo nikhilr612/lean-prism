@@ -77,9 +77,9 @@ You can import this project to visualize proofs interactively but you will need 
 
 If you just want to get started right away and visualize your code, you can use the companion project [`lean-tui`](https://codeberg.org/wvhulle/lean-tui). `lean-tui` is just a front-end that listens on the TCP port and visualizes your proof in the terminal.
 
-Screenshot of setup where the terminal is split into editor and `lean-tui`:
+Recording of Helix with `lean-tui` following the cursor:
 
-![Example usage](https://codeberg.org/wvhulle/lean-prism/media/branch/main/screenshot.png)
+![Helix with lean-tui following the cursor](https://codeberg.org/wvhulle/lean-tui/media/branch/main/screenshots/workflow.gif)
 
 You are not required to use any editor in particular. In principle you could use VS Code or any other editor. But I recommend Neovim or Helix.
 
