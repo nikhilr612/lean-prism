@@ -33,6 +33,7 @@ Pick the `rev` that matches the `lean-toolchain` of *your* project:
 | Your `lean-toolchain` | LeanPrism `rev` |
 | --- | --- |
 | `leanprover/lean4:v4.33.0` | `lean-v4.33` |
+| `leanprover/lean4:v4.31.0` | `lean-v4.31` |
 | `leanprover/lean4:v4.28.0-rc1` | `lean-v4.28` |
 
 Lake compiles every dependency with the **root** project's toolchain, so
@@ -45,6 +46,20 @@ exist`.
 
 `rev = "main"` tracks whichever Lean version `main` currently targets and will
 break when that moves; prefer a `lean-v*` branch.
+
+### Tactic timing on a patched Lean
+
+The [`lean-v4.31-fork-wvhulle`](https://codeberg.org/wvhulle/lean-prism/src/branch/lean-v4.31-fork-wvhulle)
+branch builds against [a patched Lean 4.31](https://github.com/wvhulle/lean4)
+and adds what stock Lean cannot provide:
+
+- per-tactic elaboration time and heartbeats in the proof graph, and
+- pushing a new graph to the TCP clients whenever the language server finishes
+  checking a document, without waiting for a cursor move.
+
+Your project must use that patched toolchain to depend on this branch. Timing
+values are not yet emitted: LeanPrism reads `TacticInfo` fields that the
+patched Lean currently names differently.
 
 ## Updates
 
