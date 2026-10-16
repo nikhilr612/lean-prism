@@ -1,25 +1,39 @@
 # Lean-Prism
 
-(formerly lean-dag)
+A Lean 4 library that turns the proof or program at your cursor into a graph and streams it to external viewers.
 
-**An LSP extension for Lean4 focused on proof and program state visualization.**
+Lean-Prism runs inside the [Lean](https://lean-lang.org/) language server of your project. It does not draw anything. It computes a graph of the code under the cursor and sends it over TCP to a separate front-end. I wrote it to get some kind of info view in editors that lack one, like Helix, Neovim or Zed. It is experimental and will have rough edges.
 
-Enables [Lean](https://lean-lang.org/) users to wire up a separate info view along diagnostics in their IDE if their IDE does not support an info view.
+So far the only front-end is [lean-tui](https://codeberg.org/wvhulle/lean-tui), a terminal viewer you run next to your editor.
 
-Types of representations implemented:
+![Helix with lean-tui following the cursor](https://codeberg.org/wvhulle/lean-tui/media/branch/main/screenshots/workflow.gif)
 
-- Showing simple open goals and hypotheses
-- Semantic tableau / tree of a Lean proof written with tactics.
-- Data flow: a view similar to semantic tableau but for term-style code. This may be constructive proofs or just pure functional programming
-- Effect flow: decompose monadic computations into forward (what an operation returns) and backward (what state changes are given back) components. Applies to `StateM`, `ExceptT`, and similar effect stacks.
+## Views
 
-The flow views are extensible by users and users can provide custom rules for analyzing specific patterns.
+- Goals: open goals and hypotheses at the cursor.
+- Semantic tableau: the tree of a tactic proof, one node per tactic and resulting goal. Errors are shown on the node that causes them.
+- Data flow: the same for term-style code, both proofs and ordinary functional programs.
+- Effect flow: monadic code (`StateM`, `ExceptT` and similar) split into what each operation returns and what state it passes on.
 
-Not supported: HTML and JS-based widgets.
+Data flow and effect flow are built from rules and only cover the patterns those rules know about. You can add your own with `LeanPrism.DataFlow.registerRule` and `LeanPrism.EffectFlow.registerRule`.
+
+HTML and JavaScript widgets are not supported.
+
+## Interfaces
+
+Each file worker starts a TCP server on its first request, on a free port between 9742 and 9842. Set `LEAN_PRISM_PORT_MIN` and `LEAN_PRISM_PORT_MAX` to change the range. When the editor sends a hover, document highlight, goal or completion request, Lean-Prism sends the focused file, the cursor position and the graph (or an error) to every connected client. Clients can also ask the editor to jump to a location.
+
+The same graph is available through the RPC method `LeanPrism.getCompleteProofDag`, and on the command line:
+
+```bash
+lake exe print-json Demo/Sorting.lean 5:20
+```
+
+The message format is described in [protocol-schema.json](./protocol-schema.json). See [CONTRIBUTING.md](./CONTRIBUTING.md#developing-new-front-ends) if you want to write a front-end.
 
 ## Installation
 
-You are supposed to import `LeanPrism` in your user project's `lakefile.toml` like this:
+Add Lean-Prism to your project's `lakefile.toml`:
 
 ```toml
 [[require]]
@@ -28,61 +42,46 @@ git = "https://codeberg.org/wvhulle/lean-prism.git"
 rev = "lean-v4.33"
 ```
 
-Pick the `rev` that matches the `lean-toolchain` of *your* project:
+Import it in the files you want to visualize:
 
-| Your `lean-toolchain` | LeanPrism `rev` |
-| --- | --- |
-| `leanprover/lean4:v4.33.0` | `lean-v4.33` |
-| `leanprover/lean4:v4.28.0-rc1` | `lean-v4.28` |
-
-Lake compiles every dependency with the **root** project's toolchain, so
-LeanPrism's own `lean-toolchain` is ignored when it is used as a library.
-LeanPrism reaches into unstable compiler and `Std` internals to expose proof
-state, and those move between releases, so a given LeanPrism revision works with
-exactly one Lean minor version. Using a `rev` that does not match your toolchain
-produces errors such as `object file '.../Std/Internal/Async.olean' does not
-exist`.
-
-`rev = "main"` tracks whichever Lean version `main` currently targets and will
-break when that moves; prefer a `lean-v*` branch.
-
-## Updates
-
-Within a release branch, this suffices to move to the latest commit.
-
-```bash
-lake update
+```lean
+import LeanPrism
 ```
 
-If you would encounter issues down-stream:
+Then restart the Lean language server (`lake serve`) and start a front-end such as lean-tui. The first graph takes a while because Lake has to build Lean-Prism first.
+
+## Lean versions
+
+Use the `rev` that matches the `lean-toolchain` of your project:
+
+| Your `lean-toolchain` | `rev` |
+| --- | --- |
+| `leanprover/lean4:v4.33.0` | `lean-v4.33` |
+| `leanprover/lean4:v4.31.0` | `lean-v4.31` |
+| `leanprover/lean4:v4.28.0-rc1` | `lean-v4.28` |
+
+Lake builds dependencies with the toolchain of the root project, so the `lean-toolchain` of Lean-Prism is ignored. Lean-Prism uses unstable compiler and `Std` internals, so each revision works with exactly one Lean minor version. A mismatch gives errors such as `object file '.../Std/Internal/Async.olean' does not exist`.
+
+Avoid `rev = "main"`. It follows whatever Lean version `main` currently targets.
+
+The [lean-v4.31-fork-wvhulle](https://codeberg.org/wvhulle/lean-prism/src/branch/lean-v4.31-fork-wvhulle) branch builds against [a patched Lean 4.31](https://github.com/wvhulle/lean4). It adds per-tactic elaboration time and heartbeats to the proof graph, and sends a new graph when the server finishes checking a document instead of waiting for the cursor to move. Your project needs the same patched toolchain to use it. Timing values are not shown yet, because Lean-Prism reads `TacticInfo` fields that the patched Lean names differently.
+
+## Updating
+
+```bash
+lake update LeanPrism
+```
+
+If the build breaks afterwards, remove the cached package and build again:
 
 ```bash
 rm -rf .lake/packages/LeanPrism
-lake update
+lake update LeanPrism
 lake build
 ```
 
-When you upgrade your project to a new Lean release, change the `rev` to the
-matching branch from the table above before running `lake update`.
-
-## Usage
-
-Print a JSON representation of your proof or program by specifying file and location:
-
-```bash
-lake exe print-json Demo/Sorting.lean 5:20
-```
-
-You can import this project to visualize proofs interactively but you will need something that can make use of the additional TCP port.
-
-If you just want to get started right away and visualize your code, you can use the companion project [`lean-tui`](https://codeberg.org/wvhulle/lean-tui). `lean-tui` is just a front-end that listens on the TCP port and visualizes your proof in the terminal.
-
-Recording of Helix with `lean-tui` following the cursor:
-
-![Helix with lean-tui following the cursor](https://codeberg.org/wvhulle/lean-tui/media/branch/main/screenshots/workflow.gif)
-
-You are not required to use any editor in particular. In principle you could use VS Code or any other editor. But I recommend Neovim or Helix.
+When you move your project to a new Lean release, change `rev` to the matching branch first.
 
 ## Development
 
-See [`./CONTRIBUTING.md`](./CONTRIBUTING.md).
+See [CONTRIBUTING.md](./CONTRIBUTING.md).
