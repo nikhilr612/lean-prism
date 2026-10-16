@@ -11,6 +11,7 @@
   description = "Lean Prism";
 
   inputs = {
+    lean4.url = "github:wvhulle/lean4";
     lean4-nix.url = "github:lenianiva/lean4-nix";
     nixpkgs.follows = "lean4-nix/nixpkgs";
   };
@@ -18,37 +19,19 @@
   outputs =
     {
       nixpkgs,
+      lean4,
       lean4-nix,
       ...
     }:
     let
       system = "x86_64-linux";
+      pkgs = import nixpkgs { inherit system; };
 
-      toolchainTag = builtins.head (
-        builtins.match "[[:space:]]*leanprover/lean4:([^[:space:]]+)[[:space:]]*" (
-          builtins.readFile ./lean-toolchain
-        )
-      );
+      forkLean = lean4.packages.${system}.lake;
 
-      vendoredManifestOverlay =
-        manifest: final: prev:
-        (manifest.overlay final prev)
-        // {
-          lean = (final.callPackage "${lean4-nix}/lib/toolchain.nix" { }).fetchBinaryLean manifest;
-        };
-
-      leanOverlay =
-        if lean4-nix.tags ? ${toolchainTag} then
-          lean4-nix.readToolchainFile ./lean-toolchain
-        else
-          vendoredManifestOverlay (import ./lean-toolchain-manifests/${toolchainTag}.nix lean4-nix);
-
-      pkgs = import nixpkgs {
-        inherit system;
-        overlays = [ leanOverlay ];
+      lake2nix = pkgs.callPackage lean4-nix.lake {
+        lean.lean-all = forkLean;
       };
-
-      lake2nix = pkgs.callPackage lean4-nix.lake { };
 
       lakeDeps = lake2nix.buildDeps { src = ./.; };
 
@@ -109,15 +92,27 @@
       };
 
       devShells.${system} = rec {
-        managed-stock = pkgs.mkShell {
-          packages = [ pkgs.lean.lean-all ];
+        managed-fork = pkgs.mkShell {
+          packages = [ forkLean ];
         };
 
         unmanaged-vanilla = pkgs.mkShell {
           packages = [ pkgs.elan ];
         };
 
-        default = unmanaged-vanilla;
+        unmanaged-fork = pkgs.mkShell {
+          packages = with pkgs; [
+            gcc
+            llvmPackages.bintools
+          ];
+
+          shellHook = ''
+            export ELAN=""
+            export PATH="$PWD/../lean4/build/release/bin:$PATH"
+          '';
+        };
+
+        default = unmanaged-fork;
       };
     };
 }
