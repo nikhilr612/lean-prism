@@ -63,6 +63,15 @@ set_option trace.LeanPrism.dag true
 Traces appear in the Lean infoview in VSCode or in elaboration messages.
 
 
+## Continuous Integration
+
+Woodpecker (`.woodpecker/build.yaml`) builds each flake check in its own step,
+on `main` and every `lean-v*` branch. Run them all locally with:
+
+```bash
+nix flake check -L
+```
+
 ## Supporting a New Lean Release
 
 Lake builds dependencies with the **root** project's toolchain and Lean imports
@@ -82,7 +91,12 @@ To move `main` to a new release:
    `src/lean/` is the reference.
 4. Elaborator changes alter graphs without breaking the build, so run `lake test`
    and check `lake exe print-json`, not just `lake build`.
-5. Cut `lean-v<new>`, update the table in [`README.md`](./README.md), and build a
+5. If [lean4-nix](https://github.com/lenianiva/lean4-nix/tree/main/manifests)
+   has no manifest for the new tag yet, add
+   `lean-toolchain-manifests/v<new>.nix`: import the newest upstream manifest
+   and override `tag`, `rev` and the toolchain `url`/`hash`. Then run
+   `nix flake check -L`.
+6. Cut `lean-v<new>`, update the table in [`README.md`](./README.md), and build a
    throwaway downstream project pinning the new toolchain.
 
 
