@@ -11,6 +11,8 @@ lean_lib «LeanPrism» where
 
 require «JsonSchemaToLean» from git "https://codeberg.org/wvhulle/json-schema-to-lean" @ "main"
 
+require weir from git "https://codeberg.org/wvhulle/weir" @ "main"
+
 target «lean-server-plugin» : Dynlib := do
   let some leanPrism ← findLeanLib? `LeanPrism
     | error "library `LeanPrism` not found"
@@ -33,7 +35,7 @@ lean_exe «lean-prism-unit-tests» where
   supportInterpreter := true
 
 lean_exe «lean-prism» where
-  root := `Main
+  root := `LeanPrismCommand
   supportInterpreter := true
 
 lean_exe «print-proof-graph-json» where

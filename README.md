@@ -31,15 +31,41 @@ lake exe print-proof-graph-json Demo/Sorting.lean 5:20
 
 The message format is described in [protocol-schema.json](./protocol-schema.json). See [CONTRIBUTING.md](./CONTRIBUTING.md#developing-new-front-ends) if you want to write a front-end.
 
-## Installation
+## Language server
 
-Add Lean-Prism to your project's `lakefile.toml`:
+`lean-prism serve` replaces the normal Lean language server. It runs `lake serve` for your project with Lean-Prism loaded as a plugin, built for the project's Lean version, so your project needs no changes. Install it with Nix:
+
+```bash
+nix profile install git+https://codeberg.org/wvhulle/lean-prism
+```
+
+or build it from source with `lake build lean-prism lean-server-plugin` and put `.lake/build/bin` on your `PATH`.
+
+Then use it as the Lean server of your editor. In Helix (`languages.toml`):
+
+```toml
+[language-server.lean-prism]
+command = "lean-prism"
+args = ["serve"]
+
+[[language]]
+name = "lean"
+language-servers = ["lean-prism"]
+```
+
+and start a front-end such as lean-tui. Set `editor.lsp.display-progress-messages = true` to see where the plugin comes from.
+
+The Nix package bundles a plugin for every Lean version in [Supported Lean versions](#supported-lean-versions). A source build instead clones the `lean/v<version>` branch into `~/.cache/lean-prism/<version>` (or `$LEAN_PRISM_CACHE_DIR`) on first use and builds the plugin there, reporting the build to the editor as LSP progress. For any other Lean version, or when your project already requires Lean-Prism, `lean-prism serve` shows a warning and runs plain `lake serve`, so the normal Lean features keep working.
+
+## Library
+
+You can also add Lean-Prism to your project's `lakefile.toml`, with the `rev` from [Supported Lean versions](#supported-lean-versions):
 
 ```toml
 [[require]]
 name = "LeanPrism"
 git = "https://codeberg.org/wvhulle/lean-prism.git"
-rev = "lean-v4.33"
+rev = "lean/v4.35.0"
 ```
 
 Import it in the files you want to visualize:
@@ -48,39 +74,20 @@ Import it in the files you want to visualize:
 import LeanPrism
 ```
 
-Then restart the Lean language server (`lake serve`) and start a front-end such as lean-tui. The first graph takes a while because Lake has to build Lean-Prism first.
+Then restart the Lean language server (`lake serve`). The first graph takes a while because Lake has to build Lean-Prism first. Lake builds dependencies with the toolchain of the root project, and Lean-Prism uses unstable compiler and `Std` internals, so each branch works with exactly one Lean version. A mismatch gives errors such as `object file '.../Std/Internal/Async.olean' does not exist`. When you move your project to a new Lean release, change `rev` to the matching branch first and run `lake update LeanPrism`.
 
-## Lean versions
+## Supported Lean versions
 
-Use the `rev` that matches the `lean-toolchain` of your project:
-
-| Your `lean-toolchain` | `rev` |
+| Your `lean-toolchain` | Branch |
 | --- | --- |
-| `leanprover/lean4:v4.33.0` | `lean-v4.33` |
-| `leanprover/lean4:v4.31.0` | `lean-v4.31` |
-| `leanprover/lean4:v4.28.0-rc1` | `lean-v4.28` |
+| `leanprover/lean4:v4.35.0` | `lean/v4.35.0` or `main` |
+| `leanprover/lean4:v4.33.0` | `lean/v4.33.0` |
+| `leanprover/lean4:v4.31.0` | `lean/v4.31.0` |
+| [wvhulle/lean4](https://github.com/wvhulle/lean4) fork of 4.31 | `lean-fork/v4.31.0` |
 
-Lake builds dependencies with the toolchain of the root project, so the `lean-toolchain` of Lean-Prism is ignored. Lean-Prism uses unstable compiler and `Std` internals, so each revision works with exactly one Lean minor version. A mismatch gives errors such as `object file '.../Std/Internal/Async.olean' does not exist`.
+The `lean-fork/v4.31.0` branch builds against [a patched Lean 4.31](https://github.com/wvhulle/lean4). It adds the elaboration time of each tactic to the proof graph, and sends a new graph when the server finishes checking a document instead of waiting for the cursor to move. Your project needs the same patched toolchain to use it, and `lean-prism serve` does not load it, because the patched Lean reports the same version as stock 4.31.0. Heartbeats per tactic are not shown yet, because the patched Lean does not record them.
 
-Avoid `rev = "main"`. It follows whatever Lean version `main` currently targets.
-
-The [lean-v4.31-fork-wvhulle](https://codeberg.org/wvhulle/lean-prism/src/branch/lean-v4.31-fork-wvhulle) branch builds against [a patched Lean 4.31](https://github.com/wvhulle/lean4). It adds the elaboration time of each tactic to the proof graph, and sends a new graph when the server finishes checking a document instead of waiting for the cursor to move. Your project needs the same patched toolchain to use it. Heartbeats per tactic are not shown yet, because the patched Lean does not record them.
-
-## Updating
-
-```bash
-lake update LeanPrism
-```
-
-If the build breaks afterwards, remove the cached package and build again:
-
-```bash
-rm -rf .lake/packages/LeanPrism
-lake update LeanPrism
-lake build
-```
-
-When you move your project to a new Lean release, change `rev` to the matching branch first.
+The branches `lean-v4.33`, `lean-v4.31`, `lean-v4.31-fork-wvhulle` and `lean-v4.28` (Lean 4.28.0-rc1) are older layouts. They stay for projects that still require them, and receive no updates.
 
 ## Development
 

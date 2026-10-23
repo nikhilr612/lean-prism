@@ -14,6 +14,8 @@
     lean4-nix.url = "github:lenianiva/lean4-nix";
     nixpkgs.follows = "lean4-nix/nixpkgs";
     weir.url = "git+https://codeberg.org/wvhulle/weir";
+    lean-prism-lean-v4-31-0.url = "git+https://codeberg.org/wvhulle/lean-prism?ref=lean/v4.31.0";
+    lean-prism-lean-v4-33-0.url = "git+https://codeberg.org/wvhulle/lean-prism?ref=lean/v4.33.0";
   };
 
   outputs =
@@ -22,7 +24,7 @@
       lean4-nix,
       weir,
       ...
-    }:
+    }@inputs:
     let
       system = "x86_64-linux";
 
@@ -48,10 +50,15 @@
         lakeArtifacts = lean-prism-library;
       };
 
-      lean-prism = pkgs.runCommand "lean-prism" { meta.mainProgram = "lean-prism"; } ''
-        install -Dm755 ${lean-prism-executable-and-server-plugin}/.lake/build/bin/lean-prism $out/bin/lean-prism
-        install -Dm644 ${lean-prism-executable-and-server-plugin}/.lake/build/lib/${pluginFileName} $out/lib/${pluginFileName}
-      '';
+      lean-prism = weir.lib.bundleReleasePlugins pkgs {
+        name = "lean-prism";
+        lakeBuild = lean-prism-executable-and-server-plugin;
+        inherit pluginFileName;
+        releases = with inputs; [
+          lean-prism-lean-v4-31-0
+          lean-prism-lean-v4-33-0
+        ];
+      };
 
       print-proof-graph-json = buildLakeTargets {
         name = "print-proof-graph-json";

@@ -24,6 +24,15 @@ All the logic is build around a custom RPC server method. Lean allows users to s
 
 The TCP server is initialized lazily upon the first user interaction with the Lean LSP.
 
+`lean-prism serve` (`LeanPrismCommand.lean`) is a [Weir](https://codeberg.org/wvhulle/weir) proxy. It answers the editor's `initialize` with Lean's own capabilities, finds or builds the `lean-server-plugin` for the project's Lean version, and runs `lake serve -- --plugin=<plugin>`. The `lean-server-plugin` Lake target links `LeanPrism` and every module it imports from its dependencies into one shared library, because `lean --plugin` loads a single file. It is named `lib…_shared.so` so it does not collide with Lake's own `LeanPrism:shared` facet. Lean strips that suffix when it looks up the initializer.
+
+To try the proxy from source:
+
+```bash
+lake build lean-prism lean-server-plugin
+.lake/build/bin/lean-prism serve
+```
+
 ## Developing New Front-Ends
 
 To be able to build a front-end on top of library, you need to connect with the TCP port used use the RPC-JSON protocol to speak with it.
@@ -66,38 +75,49 @@ Traces appear in the Lean infoview in VSCode or in elaboration messages.
 ## Continuous Integration
 
 Woodpecker (`.woodpecker/build.yaml`) builds each flake check in its own step,
-on `main` and every `lean-v*` branch. Run them all locally with:
+on every branch. Run them all locally with:
 
 ```bash
 nix flake check -L
 ```
 
-## Supporting a New Lean Release
+## Release branches
 
 Lake builds dependencies with the **root** project's toolchain and Lean imports
-cannot be conditional, so one revision works with exactly one Lean minor
-version. Each minor gets a `lean-v<minor>` branch, so fixes can be backported.
+cannot be conditional, so one revision works with exactly one Lean version.
+There is one branch per supported Lean toolchain (see
+[Supported Lean versions](./README.md#supported-lean-versions)). They share one
+base, `lean/v4.31.0`, and differ as little as possible:
 
-To move `main` to a new release:
+```
+lean/v4.31.0 ─┬─ lean-fork/v4.31.0
+              ├─ pin 4.33.0
+              └─ pin 4.35.0 ── Weir frontend (main, lean/v4.35.0)
+```
 
-1. `jj bookmark create lean-v<old> -r main && jj git push --bookmark lean-v<old>`
-2. `elan toolchain install leanprover/lean4:v<new>.0`, write it to
-   `lean-toolchain`, then `lake update`.
-3. Build and fix the breakage. The unstable surface is `Std.Async` in
-   `LeanPrism/TcpServer.lean`, `Lean.Server.*` and `Lean.Widget` in
-   `LeanPrism/LspServer.lean`, `Lean.Elab.Frontend` in
-   `LeanPrism/Elaboration.lean`, and InfoTree traversal in
-   `LeanPrism/SemanticTableau/InfoTreeParser.lean`. The installed toolchain's
-   `src/lean/` is the reference.
-4. Elaborator changes alter graphs without breaking the build, so run `lake test`
-   and check `lake exe print-proof-graph-json`, not just `lake build`.
-5. If [lean4-nix](https://github.com/lenianiva/lean4-nix/tree/main/manifests)
-   has no manifest for the new tag yet, add
-   `Lean4NixManifests/v<new>.nix`: import the newest upstream manifest
-   and override `tag`, `rev` and the toolchain `url`/`hash`. Then run
-   `nix flake check -L`.
-6. Cut `lean-v<new>`, update the table in [`README.md`](./README.md), and build a
-   throwaway downstream project pinning the new toolchain.
+- A change that works on every toolchain goes into the base, and the branches
+  are rebased onto it.
+- A workaround for a Lean API change is one commit at the first version that
+  needs it, such as `from Lean 4.36`, and every newer branch builds on it. The
+  unstable surface is `Std.Async` in `LeanPrism/TcpServer.lean`,
+  `Lean.Server.*` and `Lean.Widget` in `LeanPrism/LspServer.lean`,
+  `Lean.Elab.Frontend` in `LeanPrism/Elaboration.lean`, and InfoTree traversal
+  in `LeanPrism/SemanticTableau/InfoTreeParser.lean`. The installed toolchain's
+  `src/lean/` is the reference.
+- A branch adds only its pin: `lean-toolchain` and `lake-manifest.json`.
+  Manifests for releases lean4-nix does not package live in
+  `Lean4NixManifests/` in the base: import the newest upstream manifest and
+  override `tag`, `rev` and the toolchain `url`/`hash`.
+- Elaborator changes alter graphs without breaking the build, so run
+  `lake test` and check `lake exe print-proof-graph-json` on every branch, not
+  just `lake build`.
+- `main` is the frontend: its `lean-prism serve` is a Weir proxy, and its flake
+  bundles the `lean-server-plugin` of every older branch from `flake.lock`.
+  After the release branches change and are pushed, re-lock those inputs on
+  `main` with `nix flake update`, and push `main` and its release branch.
+- A new Lean release gets its pin (and workarounds) on top of the newest branch,
+  the frontend commits move onto it, and the previous newest branch becomes a
+  flake input of `main`. Update the table in [`README.md`](./README.md).
 
 
 ## Refactoring
