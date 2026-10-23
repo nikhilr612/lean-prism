@@ -21,11 +21,11 @@ variables:
         fi
 
 steps:
-  - name: build-library
+  - name: lean-prism-library
     <<: *build_flake_check_named_after_step
-  - name: build-server
+  - name: lean-prism
     <<: *build_flake_check_named_after_step
-  - name: build-print-json
+  - name: print-proof-graph-json
     <<: *build_flake_check_named_after_step
-  - name: unit-tests
+  - name: lean-prism-unit-tests
     <<: *build_flake_check_named_after_step

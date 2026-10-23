@@ -13,99 +13,72 @@
   inputs = {
     lean4-nix.url = "github:lenianiva/lean4-nix";
     nixpkgs.follows = "lean4-nix/nixpkgs";
+    weir.url = "git+https://codeberg.org/wvhulle/weir";
   };
 
   outputs =
     {
       nixpkgs,
       lean4-nix,
+      weir,
       ...
     }:
     let
       system = "x86_64-linux";
 
-      toolchainTag = builtins.head (
-        builtins.match "[[:space:]]*leanprover/lean4:([^[:space:]]+)[[:space:]]*" (
-          builtins.readFile ./lean-toolchain
-        )
-      );
+      pluginFileName = "liblean_x2dprism_LeanPrism_shared.so";
 
-      vendoredManifestOverlay =
-        manifest: final: prev:
-        (manifest.overlay final prev)
-        // {
-          lean = (final.callPackage "${lean4-nix}/lib/toolchain.nix" { }).fetchBinaryLean manifest;
-        };
+      inherit
+        (weir.lib.leanProject {
+          src = ./.;
+          inherit nixpkgs lean4-nix system;
+        })
+        pkgs
+        buildLakeTargets
+        ;
 
-      leanOverlay =
-        if lean4-nix.tags ? ${toolchainTag} then
-          lean4-nix.readToolchainFile ./lean-toolchain
-        else
-          vendoredManifestOverlay (import ./lean-toolchain-manifests/${toolchainTag}.nix lean4-nix);
-
-      pkgs = import nixpkgs {
-        inherit system;
-        overlays = [ leanOverlay ];
-      };
-
-      lake2nix = pkgs.callPackage lean4-nix.lake { };
-
-      lakeDeps = lake2nix.buildDeps { src = ./.; };
-
-      buildLakeTargets =
-        {
-          name,
-          lakeCommand,
-          lakeArtifacts ? null,
-        }:
-        lake2nix.mkPackage (
-          {
-            inherit name lakeDeps;
-            src = ./.;
-            installArtifacts = true;
-            buildPhase = ''
-              runHook preBuild
-              ${lakeCommand}
-              runHook postBuild
-            '';
-          }
-          // pkgs.lib.optionalAttrs (lakeArtifacts != null) { inherit lakeArtifacts; }
-        );
-
-      library = buildLakeTargets {
+      lean-prism-library = buildLakeTargets {
         name = "lean-prism-library";
-        lakeCommand = "lake build LeanPrism";
+        targets = "LeanPrism";
       };
 
-      server = buildLakeTargets {
-        name = "lean-prism-server";
-        lakeCommand = "lake build lean-prism";
-        lakeArtifacts = library;
+      lean-prism-executable-and-server-plugin = buildLakeTargets {
+        name = "lean-prism-executable-and-server-plugin";
+        targets = "lean-prism lean-server-plugin";
+        lakeArtifacts = lean-prism-library;
       };
 
-      print-json = buildLakeTargets {
-        name = "lean-prism-print-json";
-        lakeCommand = "lake build print-json";
-        lakeArtifacts = library;
+      lean-prism = pkgs.runCommand "lean-prism" { meta.mainProgram = "lean-prism"; } ''
+        install -Dm755 ${lean-prism-executable-and-server-plugin}/.lake/build/bin/lean-prism $out/bin/lean-prism
+        install -Dm644 ${lean-prism-executable-and-server-plugin}/.lake/build/lib/${pluginFileName} $out/lib/${pluginFileName}
+      '';
+
+      print-proof-graph-json = buildLakeTargets {
+        name = "print-proof-graph-json";
+        targets = "print-proof-graph-json";
+        lakeArtifacts = lean-prism-library;
       };
 
-      unit-tests = buildLakeTargets {
+      lean-prism-unit-tests = buildLakeTargets {
         name = "lean-prism-unit-tests";
-        lakeCommand = "lake test";
-        lakeArtifacts = library;
+        targets = "lean-prism-unit-tests";
+        lakeArtifacts = lean-prism-library;
+        afterBuild = "lake test";
       };
     in
     {
       packages.${system} = {
-        inherit library server print-json;
-        default = server;
+        inherit lean-prism-library lean-prism print-proof-graph-json;
+        default = lean-prism;
       };
 
       checks.${system} = {
-        build-library = library;
-        build-server = server;
-        build-print-json = print-json;
-        inherit unit-tests;
+        inherit
+          lean-prism-library
+          lean-prism
+          print-proof-graph-json
+          lean-prism-unit-tests
+          ;
       };
 
       devShells.${system} = rec {

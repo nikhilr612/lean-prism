@@ -14,7 +14,7 @@ import LeanPrism.NameUtils
 # DAG Generator
 
 Shared classification and dispatch for computing a `GenericDag` from an
-`InfoTree`.  Used by both the LSP server and the `print-json` CLI.
+`InfoTree`.  Used by both the LSP server and the `print-proof-graph-json` CLI.
 -/
 
 open Lean Elab Server

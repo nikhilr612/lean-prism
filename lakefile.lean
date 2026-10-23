@@ -3,52 +3,39 @@ open Lake DSL
 
 package «lean-prism» where
   testDriver := "«lean-prism-unit-tests»"
-  -- moreLeanArgs := #["-Dlinter.all=true"] -- only if you want strict linting
 
 @[default_target]
 lean_lib «LeanPrism» where
   precompileModules := true
-  extraDepTargets := #[`«protocol-schema»]
-
-
-/--  ## Dependencies -/
+  extraDepTargets := #[`«protocol-schema-json-file»]
 
 require «JsonSchemaToLean» from git "https://codeberg.org/wvhulle/json-schema-to-lean" @ "main"
 
-/-- Target that ensures lean-prism binary is built -/
-target «lean-prism-bin» pkg : System.FilePath := do
-  if let some exe := pkg.findLeanExe? `«lean-prism» then
-    exe.exe.fetch
-  else
-    error "Could not find lean-prism executable"
+target «lean-server-plugin» : Dynlib := do
+  let some leanPrism ← findLeanLib? `LeanPrism
+    | error "library `LeanPrism` not found"
+  let ownModules ← (← leanPrism.modules.fetch).await
+  let linkedModules ← ownModules.foldlM (init := OrdModuleSet.empty) fun modules mod => do
+    return modules.appendArray (← (← mod.transImports.fetch).await) |>.insert mod
+  let objectJobs ← linkedModules.toArray.flatMapM fun mod =>
+    mod.nativeFacets true |>.mapM (·.fetch mod)
+  let pluginFile := leanPrism.sharedLibFile.withFileName s!"lib{leanPrism.libName}_shared.{sharedLibExt}"
+  buildLeanSharedLib leanPrism.libName pluginFile objectJobs #[] (plugin := true)
 
-/-- Track protocol-schema.json as a dependency for code generation -/
-target «protocol-schema» pkg : System.FilePath := do
-  let path := pkg.dir / "protocol-schema.json"
-  inputTextFile path
+target «protocol-schema-json-file» pkg : System.FilePath := do
+  inputTextFile (pkg.dir / "protocol-schema.json")
 
-/-! ## Test Libraries -/
-
-/-- Unit tests - no external dependencies -/
 lean_lib «Test» where
   globs := #[.submodules `Test]
 
-/-- Run unit tests only (fast, no external dependencies) -/
 lean_exe «lean-prism-unit-tests» where
   root := `Test.Main
   supportInterpreter := true
-
-
-
-
-
-/-! ## Executables -/
 
 lean_exe «lean-prism» where
   root := `Main
   supportInterpreter := true
 
-/-- Debug tool for outputting GenericDag JSON from a file and position -/
-lean_exe «print-json» where
-  root := `PrintJsonMain
+lean_exe «print-proof-graph-json» where
+  root := `PrintProofGraphJson
   supportInterpreter := true

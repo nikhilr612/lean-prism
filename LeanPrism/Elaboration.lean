@@ -5,7 +5,7 @@ import LeanPrism.Protocol
 /-!
 # Standalone Elaboration
 
-Elaboration utilities for the `print-json` CLI and tests.
+Elaboration utilities for the `print-proof-graph-json` CLI and tests.
 -/
 
 open Lean Elab

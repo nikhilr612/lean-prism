@@ -36,14 +36,14 @@ def filePathToUri (path : System.FilePath) : IO String := do
 def main (args : List String) : IO UInt32 := do
   match parseArgs args with
   | none =>
-    IO.eprintln "Usage: print-json <filename> <line>:<column>"
+    IO.eprintln "Usage: print-proof-graph-json <filename> <line>:<column>"
     IO.eprintln ""
     IO.eprintln "Position format: 1-indexed (editor style)"
     IO.eprintln "  Line 1 is the first line"
     IO.eprintln "  Column 1 is the first character"
     IO.eprintln ""
     IO.eprintln "Example:"
-    IO.eprintln "  lake exe print-json Demo/Basic.lean 10:5"
+    IO.eprintln "  lake exe print-proof-graph-json Demo/Basic.lean 10:5"
     return 1
   | some config =>
     unless (← config.filePath.pathExists) do

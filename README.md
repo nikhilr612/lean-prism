@@ -26,7 +26,7 @@ Each file worker starts a TCP server on its first request, on a free port betwee
 The same graph is available through the RPC method `LeanPrism.getCompleteProofDag`, and on the command line:
 
 ```bash
-lake exe print-json Demo/Sorting.lean 5:20
+lake exe print-proof-graph-json Demo/Sorting.lean 5:20
 ```
 
 The message format is described in [protocol-schema.json](./protocol-schema.json). See [CONTRIBUTING.md](./CONTRIBUTING.md#developing-new-front-ends) if you want to write a front-end.

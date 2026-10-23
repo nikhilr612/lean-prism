@@ -39,7 +39,7 @@ Follow the JSON schema in this repository closely when writing code. Open an iss
 You can debug graph generation using the binary:
 
 ```bash
-lake exe print-json Demo/Sorting.lean 5:20
+lake exe print-proof-graph-json Demo/Sorting.lean 5:20
 ```
 
 This will print JSON to standard output of the graph that would be sent over TCP.
@@ -47,7 +47,7 @@ This will print JSON to standard output of the graph that would be sent over TCP
 Are you a Nu user?
 
 ```bash
-lake exe print-json Demo/Sorting.lean 5:20 | from json | explore
+lake exe print-proof-graph-json Demo/Sorting.lean 5:20 | from json | explore
 ```
 
 ### Tracing
@@ -90,10 +90,10 @@ To move `main` to a new release:
    `LeanPrism/SemanticTableau/InfoTreeParser.lean`. The installed toolchain's
    `src/lean/` is the reference.
 4. Elaborator changes alter graphs without breaking the build, so run `lake test`
-   and check `lake exe print-json`, not just `lake build`.
+   and check `lake exe print-proof-graph-json`, not just `lake build`.
 5. If [lean4-nix](https://github.com/lenianiva/lean4-nix/tree/main/manifests)
    has no manifest for the new tag yet, add
-   `lean-toolchain-manifests/v<new>.nix`: import the newest upstream manifest
+   `Lean4NixManifests/v<new>.nix`: import the newest upstream manifest
    and override `tag`, `rev` and the toolchain `url`/`hash`. Then run
    `nix flake check -L`.
 6. Cut `lean-v<new>`, update the table in [`README.md`](./README.md), and build a
