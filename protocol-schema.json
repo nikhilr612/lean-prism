@@ -458,7 +458,7 @@
         {
           "type": "object",
           "description": "Sent when the TUI client first connects to the lean-prism server. Provides information about the server's operating mode, the port this worker is using, and the file it is handling.",
-          "x-field-order": ["type", "server_mode", "file_uri", "port", "port_range_min", "port_range_max"],
+          "x-field-order": ["type", "server_mode", "file_uri", "port", "port_range_min", "port_range_max", "editor_name", "editor_version"],
           "properties": {
             "type": {
               "const": "Connected"
@@ -489,6 +489,14 @@
               "minimum": 1,
               "maximum": 65535,
               "description": "The maximum port in the configured port range. Clients can scan this range to discover active workers."
+            },
+            "editor_name": {
+              "type": "string",
+              "description": "The name the editor's LSP client reported in `clientInfo` (for example `helix` or `Visual Studio Code`). Lets clients show editor-specific instructions."
+            },
+            "editor_version": {
+              "type": "string",
+              "description": "The version the editor's LSP client reported in `clientInfo`."
             }
           },
           "required": [

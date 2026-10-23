@@ -58,11 +58,14 @@ builtin_initialize
   Lean.Server.registerBuiltinRpcProcedure
     `LeanPrism.getCompleteProofDag Lsp.TextDocumentPositionParams GenericDag getGraphHandler
 
+def ensureTuiServerForDocument : RequestM (Option TcpServer) := do
+  let uri := (← RequestM.readDoc).meta.uri
+  ensureTuiServer (some (toString uri)) (← read).initParams.clientInfo?
+
 /-- Compute and broadcast proof DAG at the given cursor position. -/
 def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Unit) := do
-  let doc ← RequestM.readDoc
-  let uri := doc.meta.uri
-  let some srv ← ensureTuiServer (some (toString uri)) | return .pure ()
+  let uri := (← RequestM.readDoc).meta.uri
+  let some srv ← ensureTuiServerForDocument | return .pure ()
 
   -- Broadcast file focus notification (allows TUI to immediately switch files)
   srv.broadcast (.fileFocused (uri := uri) (focused := true))
@@ -86,6 +89,15 @@ def broadcastGraphAtPosition (position: Lsp.Position) : RequestM (RequestTask Un
     match ← computeGraph snap position with
     | .ok dag => srv.broadcast (.dag (uri := uri) (position := position) (dag := some dag))
     | .error e => srv.broadcast (.error (error := toString e))
+
+def documentOpeningRequests : Array String :=
+  #["textDocument/documentColor", "textDocument/documentSymbol", "textDocument/foldingRange"]
+
+builtin_initialize
+  for method in documentOpeningRequests do
+    Lean.Server.chainLspRequestHandler method Json Json fun _ prevTask => do
+      let _ ← ensureTuiServerForDocument
+      return prevTask
 
 builtin_initialize
   Lean.Server.chainLspRequestHandler "textDocument/hover" Lsp.HoverParams (Option Lsp.Hover)

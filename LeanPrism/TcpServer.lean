@@ -84,6 +84,7 @@ structure TcpServer where
   portRangeMax : UInt16
   /-- Cached state sent to newly connected clients. -/
   cachedState : IO.Ref CachedState
+  editor : Option Lsp.ClientInfo := none
 
 namespace TcpServer
 
@@ -161,6 +162,8 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
       (portRangeMax := some srv.portRangeMax.toNat)
       (portRangeMin := some srv.portRangeMin.toNat)
       (serverMode := some srv.serverMode)
+      (editorName := srv.editor.map (·.name))
+      (editorVersion := srv.editor.bind (·.version?))
     let _ ← sendToClient client connectedMsg
     let state ← srv.cachedState.get
     if let some info := state.cursor then
@@ -239,7 +242,8 @@ initialize tuiServerRef : IO.Ref (Option TcpServer) ← IO.mkRef none
 
 /-- Lazily start the TCP server on first use. Returns the server if available.
     The fileUri parameter is used to identify which file this worker is handling. -/
-def ensureTuiServer (fileUri : Option String := none) : IO (Option TcpServer) := do
+def ensureTuiServer (fileUri : Option String := none) (editor : Option Lsp.ClientInfo := none) :
+    IO (Option TcpServer) := do
   match ← tuiServerRef.get with
   | some srv => return some srv
   | none =>
@@ -247,6 +251,7 @@ def ensureTuiServer (fileUri : Option String := none) : IO (Option TcpServer) :=
       let (minPort, maxPort) ← getPortRange
       match ← TcpServer.createWithAvailablePort minPort maxPort .library fileUri with
       | some srv =>
+        let srv := { srv with editor }
         srv.start
         tuiServerRef.set (some srv)
         return some srv
