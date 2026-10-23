@@ -57,10 +57,14 @@ structure CachedDag where
   position : LineCharacterPosition
   dag : Option GenericDag
 
+inductive CachedGraphOutcome where
+  | graph (cached : CachedDag)
+  | failure (message : String)
+
 /-- Cached state for newly connecting clients. Stores typed data instead of full Messages. -/
 structure CachedState where
   cursor : Option EditorCursorPosition := none
-  dag : Option CachedDag := none
+  graphOutcome : Option CachedGraphOutcome := none
 
 /-! ## TCP Server -/
 
@@ -118,7 +122,8 @@ def broadcast (srv : TcpServer) (msg : ServerToClientMessage) : IO Unit := do
     | .cursor (uri := uri) (position := pos) (method := method) =>
         { state with cursor := some ⟨uri, pos, method⟩ }
     | .dag (uri := uri) (position := pos) (dag := dag) =>
-        { state with dag := some { uri, position := pos, dag } }
+        { state with graphOutcome := some (.graph { uri, position := pos, dag }) }
+    | .error (error := error) => { state with graphOutcome := some (.failure error) }
     | _ => state
   let clients ← srv.clients.get
   let mut activeClients := #[]
@@ -153,6 +158,17 @@ partial def readLine (client : TCP.Socket.Client) (buffer : String := "") : Asyn
       -- No newline found, keep reading
       readLine client combined
 
+def replayCachedState (srv : TcpServer) (client : ClientConnection) : IO Unit := do
+  let state ← srv.cachedState.get
+  if let some info := state.cursor then
+    let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
+  match state.graphOutcome with
+  | some (.graph cached) =>
+    let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
+  | some (.failure message) =>
+    let _ ← sendToClient client (.error (error := message))
+  | none => pure ()
+
 /-- Handle a single client connection. -/
 def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := do
   let _ ← IO.asTask do
@@ -165,11 +181,7 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
       (editorName := srv.editor.map (·.name))
       (editorVersion := srv.editor.bind (·.version?))
     let _ ← sendToClient client connectedMsg
-    let state ← srv.cachedState.get
-    if let some info := state.cursor then
-      let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
-    if let some cached := state.dag then
-      let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
+    replayCachedState srv client
 
   for _ in Lean.Loop.mk do
     let line? ← readLine client.socket
@@ -184,12 +196,7 @@ def handleClient (srv : TcpServer) (client : ClientConnection) : Async Unit := d
             if let some handler ← navigateHandlerRef.get then
               handler uri pos
           | .getProofDag .. => pure ()
-          | .ready =>
-            let state ← srv.cachedState.get
-            if let some info := state.cursor then
-              let _ ← sendToClient client (.cursor (uri := info.uri) (position := info.position) (method := info.method))
-            if let some cached := state.dag then
-              let _ ← sendToClient client (.dag (uri := cached.uri) (position := cached.position) (dag := cached.dag))
+          | .ready => replayCachedState srv client
         | .error _ => pure ()
 
   -- Remove client from list
