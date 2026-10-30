@@ -7,6 +7,7 @@ import LeanPrism.SearchExpression
 import LeanPrism.Logging
 import LeanPrism.NameUtils
 import LeanPrism.DataFlow.Types
+import LeanPrism.DataFlow.TermPatterns
 import LeanPrism.SemanticTableau.Builder
 
 open Lean Elab Server Meta
@@ -87,10 +88,7 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
     (nav : SearchExpression.NavigationContext) : MetaM PrettyPrintedNode := do
   let (extLctx, fvars) ← extendContext baseLctx t.binders
   let substExpr := if t.binders.isEmpty then t.node.expr else t.node.expr.instantiate fvars.reverse
-  let armPattern? : Option String := t.node.patternSyntax.bind fun stx =>
-    match stx.getSubstring? (withLeading := false) (withTrailing := false) with
-    | some ss => some ss.toString.trimAscii.toString
-    | none => none
+  let armPattern? := t.node.patternSyntax.bind TermPatterns.syntaxSourceText
   let (exprToPrint, bindingsLctx) ← match t.node.kind with
     | .branch _ =>
       if substExpr.isLambda then
@@ -104,7 +102,7 @@ def ppTraversedNode (term : CollectedTerm) (baseLctx : LocalContext) (t : Traver
     | some pattern => pure pattern
     | none => ppExprStr (term.ctx.toPPContext printLctx) exprToPrint
   let expectedType ← match term.termInfo.expectedType? with
-    | some ty => forallBoundedTelescope ty (some 1) fun _ body => do
+    | some ty => Meta.withLCtx baseLctx {} <| forallBoundedTelescope ty (some 1) fun _ body => do
         let lctx := (← getLCtx).sanitizeNames.run' { options := {} }
         ppExprStr (term.ctx.toPPContext lctx) body
     | none => pure ""

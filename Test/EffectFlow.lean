@@ -84,6 +84,91 @@ def nestedDo : Option Nat := do
   dag.assertValidParentRefs "valid parent refs"
   dag.assertNoDebruijnIndices "no de Bruijn indices"
 
+def testLibraryDefinitionsStayFolded : IO Unit := do
+  let code := "import Init
+def bufsize : USize := 20 * 1024
+
+partial def dump (stream : IO.FS.Stream) : IO Unit := do
+  let buf ← stream.read bufsize
+  if buf.isEmpty then
+    pure ()
+  else
+    let stdout ← IO.getStdout
+    stdout.write buf
+    dump stream
+"
+  let dag ← assertElaboratesAndProducesDag "library definitions stay folded" code 8 4
+  dag.assertNotEmpty "DAG not empty"
+  dag.assertBindingNamesWithin "only user bindings are shown" ["stream", "buf", "stdout"]
+
+def testStringInterpolationStaysFolded : IO Unit := do
+  let code := "import Init
+def fileStream (filename : System.FilePath) : IO (Option IO.FS.Stream) := do
+  let fileExists ← filename.pathExists
+  if not fileExists then
+    let stderr ← IO.getStderr
+    stderr.putStrLn s!\"File not found: {filename}\"
+    pure none
+  else
+    let handle ← IO.FS.Handle.mk filename IO.FS.Mode.read
+    pure (some (IO.FS.Stream.ofHandle handle))
+"
+  let dag ← assertElaboratesAndProducesDag "string interpolation stays folded" code 4 4
+  dag.assertNotEmpty "DAG not empty"
+  dag.assertBindingNamesWithin "only user bindings are shown" ["filename", "fileExists", "stderr", "handle"]
+
+def testMatchArmsBecomeBranches : IO Unit := do
+  let code := "import Init
+structure LetterCounts where
+  vowels : Nat
+  consonants : Nat
+
+def countLetters (str : String) : StateT LetterCounts (Except String) Unit :=
+  let rec loop (chars : List Char) := do
+    match chars with
+    | [] => pure ()
+    | c :: cs =>
+      let st ← get
+      let st' ←
+        if c.isAlpha then
+          pure {st with vowels := st.vowels + 1}
+        else throw \"not a letter\"
+      set st'
+      loop cs
+  loop str.toList
+"
+  let dag ← assertElaboratesAndProducesDag "match arms become branches" code 10 6
+  dag.assertBranchWithArms "both match arms are shown" 2
+  dag.assertHasNodeKind "second arm reads the state" "stateRead"
+  dag.assertHasNodeKind "second arm writes the state" "stateWrite"
+  dag.assertEdgeLabel "empty list arm is labelled by its pattern" "[]"
+  dag.assertEdgeLabel "cons arm is labelled by its pattern" "c :: cs"
+  dag.assertBindingNamesWithin "no artificial unit binder" ["str", "chars", "c", "cs", "st", "st'"]
+
+def testDoIfBranchesPointAtTheirStatements : IO Unit := do
+  let code := "import Init
+def choose (flag : Bool) : StateM Nat Unit := do
+  if flag then
+    set 1
+  else
+    set 2
+"
+  let dag ← assertElaboratesAndProducesDag "do-if branches point at their statements" code 3 4
+  dag.assertNodeKindOnLine "then branch is on its own line" "stateWrite" 3
+  dag.assertNodeKindOnLine "else branch is on its own line" "stateWrite" 5
+
+def testPureHelpersAreNotEffects : IO Unit := do
+  let code := "import Init
+def pickState (values : List Nat) : StateM Nat Nat := do
+  let current ← get
+  let updated := values.set 0 current
+  let found := updated.head?.bind fun value => some (value + 1)
+  pure (found.getD 0)
+"
+  let dag ← assertElaboratesAndProducesDag "pure helpers are not effects" code 2 4
+  dag.assertNodeKindCount "List.set is not a state write" "stateWrite" 0
+  dag.assertNodeKindCount "Option.bind is not a monadic bind" "effectBind" 1
+
 def runTests : IO Unit := do
   printSection "EffectFlow Tests"
 
@@ -92,6 +177,11 @@ def runTests : IO Unit := do
   testIOMonad
   testSequentialBinds
   testNestedDoBlocks
+  testLibraryDefinitionsStayFolded
+  testStringInterpolationStaysFolded
+  testMatchArmsBecomeBranches
+  testDoIfBranchesPointAtTheirStatements
+  testPureHelpersAreNotEffects
 
   IO.println "\n  All EffectFlow tests passed"
 

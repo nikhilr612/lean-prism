@@ -44,7 +44,9 @@ def computeGraph (snap : Snapshot) (position : Lsp.Position) : ExceptT GraphErro
   -- Extract ContextInfo from the snapshot's InfoTree to run MetaM
   let ci? := snap.infoTree.foldInfo (init := none) fun ctx _ _ => some ctx
   match ci? with
-  | some ci => <- ci.runMetaM {} (Generator.computeDag snap.infoTree position ctx diagnostics)
+  | some ci =>
+    let snapshotContext := { ci with env := snap.env }
+    ExceptT.mk (snapshotContext.runMetaM {} (Generator.computeDag snap.infoTree position ctx diagnostics))
   | none => throw .noTreesAvailable
 
 @[server_rpc_method]

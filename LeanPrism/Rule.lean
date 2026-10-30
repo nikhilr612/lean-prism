@@ -42,13 +42,9 @@ def register (reg : RuleRegistry R) (rule : Rule R) : IO Unit :=
 
 end RuleRegistry
 
-/-- Match expression head constant against names or suffixes. -/
-def matchConstHead (e : Expr) (names : List Name) (suffixes : List String := []) : Bool :=
-  match e.consumeMData.getAppFn with
-  | .const name _ =>
-    let nameStr := name.toString
-    names.any (· == name) || suffixes.any (nameStr.endsWith ·)
-  | _ => false
+/-- Match expression head constant against names. -/
+def matchConstHead (e : Expr) (names : List Name) : Bool :=
+  names.any e.consumeMData.isAppOf
 
 /-- Check if any rule applies (pure version for filtering). -/
 def anyRuleApplies (rules : Array (Rule R)) (e : Expr) : Bool :=

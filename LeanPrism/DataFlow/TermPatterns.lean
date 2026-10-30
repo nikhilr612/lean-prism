@@ -6,14 +6,21 @@ open Lean Meta
 
 namespace LeanPrism.DataFlow.TermPatterns
 
+def isMatchSyntax (stx : Syntax) : Bool :=
+  stx.getKind == `Lean.Parser.Term.match || stx.getKind == `Lean.Parser.Term.doMatch
+
+def syntaxSourceText (stx : Syntax) : Option String :=
+  stx.getSubstring? (withLeading := false) (withTrailing := false)
+    |>.map (·.toString.trimAscii.toString)
+
+def matchAltSyntaxes (matchStx : Syntax) : Array Syntax :=
+  if !isMatchSyntax matchStx then #[]
+  else match matchStx.getArgs.find? (·.isOfKind ``Lean.Parser.Term.matchAlts) with
+    | some matchAlts => matchAlts[0].getArgs
+    | none => #[]
+
 def getMatchAltPatternStx (matchStx : Syntax) (armIdx : Nat) : Option Syntax :=
-  if matchStx.getKind != `Lean.Parser.Term.match then none
-  else
-    let matchAlts := matchStx[5]
-    let alts := matchAlts[0].getArgs
-    if h : armIdx < alts.size then
-      some alts[armIdx][1]
-    else none
+  (matchAltSyntaxes matchStx)[armIdx]? |>.map (·[1])
 
 partial def unwrapClear (stx : Syntax) : Syntax :=
   if stx.getKind == `Lean.Parser.Term.clear && stx.getNumArgs >= 4 then
@@ -21,21 +28,18 @@ partial def unwrapClear (stx : Syntax) : Syntax :=
   else stx
 
 partial def findMatchSyntax (stx : Syntax) : Option Syntax :=
-  if stx.getKind == `Lean.Parser.Term.match then some stx
+  if isMatchSyntax stx then some stx
   else stx.getArgs.findSome? findMatchSyntax
 
 def getMatchAltRhsStx (matchStx : Syntax) (armIdx : Nat) : Option Syntax :=
-  if matchStx.getKind != `Lean.Parser.Term.match then none
-  else
-    let matchAlts := matchStx[5]
-    let alts := matchAlts[0].getArgs
-    if h : armIdx < alts.size then
-      some (unwrapClear alts[armIdx][3])
-    else
-      alts.findSome? fun alt =>
-        let rhs := unwrapClear alt[3]
-        if rhs.getKind == `termIfThenElse || rhs.getKind == `termDepIfThenElse then some rhs
-        else none
+  let alts := matchAltSyntaxes matchStx
+  match alts[armIdx]? with
+  | some alt => some (unwrapClear alt[3])
+  | none =>
+    alts.findSome? fun alt =>
+      let rhs := unwrapClear alt[3]
+      if rhs.getKind == `termIfThenElse || rhs.getKind == `termDepIfThenElse then some rhs
+      else none
 
 def getIfThenElseSyntaxParts (stx : Syntax) : Option (Syntax × Syntax × Syntax) :=
   let kind := stx.getKind
@@ -44,10 +48,7 @@ def getIfThenElseSyntaxParts (stx : Syntax) : Option (Syntax × Syntax × Syntax
   else if kind == `termDepIfThenElse then
     some (stx[3], stx[5], stx[7])
   else if kind == `Lean.Parser.Term.doIf then
-    let condStx := stx[1]
-    let thenStx := stx[2]
-    let elseStx := stx[4].getArgs.getD 1 stx[4]
-    some (condStx, thenStx, elseStx)
+    some (stx[1], stx[3], stx[5][1])
   else none
 
 def getLetValueSyntax (stx : Syntax) : Option Syntax :=
@@ -75,8 +76,8 @@ def getLetBodySyntax (stx : Syntax) : Option Syntax :=
   else none
 
 def getMatchScrutineeSyntax (stx : Syntax) : Option Syntax :=
-  if stx.getKind == `Lean.Parser.Term.match then
-    some stx[3]
+  if isMatchSyntax stx then
+    stx.getArgs.find? fun child => child.getArgs.any (·.isOfKind ``Lean.Parser.Term.matchDiscr)
   else none
 
 def isDestructuringLet (stx : Syntax) : Bool :=
@@ -100,19 +101,11 @@ def getLetPatternSyntax (stx : Syntax) : Option Syntax :=
   else none
 
 def isIfThenElse (e : Expr) : Bool :=
-  match (Expr.consumeMData e).getAppFn with
-  | .const name _ => name == ``ite || name == ``dite
-  | _ => false
+  e.consumeMData.isIte || e.consumeMData.isDIte
 
 def getIfThenElseBranches (e : Expr) : Option (Expr × Expr × Expr) :=
-  let e := Expr.consumeMData e
-  let args := e.getAppArgs
-  match e.getAppFn with
-  | .const name _ =>
-    if (name == ``ite || name == ``dite) && args.size >= 5
-    then some (args[1]!, args[3]!, args[4]!)
-    else none
-  | _ => none
+  if isIfThenElse e then some (e.consumeMData.getArg! 1, e.consumeMData.getArg! 3, e.consumeMData.getArg! 4)
+  else none
 
 def isMatchExpr (e : Expr) : Bool :=
   match (Expr.consumeMData e).getAppFn with
@@ -137,13 +130,15 @@ partial def unwrapElaborationLambdas : Expr → Array EnclosingBinder → Expr �
     else (Expr.lam name ty body .default, binders)
   | e, binders => (e, binders)
 
-def getMatchScrutinee (e : Expr) : Option Expr :=
-  let args := (Expr.consumeMData e).getAppArgs
-  if args.size >= 2 then some args[1]! else none
+structure MatchShape where
+  discriminants : Array Expr
+  arms : Array Expr
 
-def getMatchArms (e : Expr) : Array Expr :=
-  let args := (Expr.consumeMData e).getAppArgs
-  if args.size > 2 then args.extract 2 args.size else #[]
+def matchShape? (e : Expr) : MetaM (Option MatchShape) := do
+  let some matcherApp ← matchMatcherApp? e.consumeMData (alsoCasesOn := true) | return none
+  let arms := matcherApp.alts.mapIdx fun armIdx arm =>
+    if matcherApp.altInfos[armIdx]?.any (·.hasUnitThunk) then arm.beta #[mkConst ``Unit.unit] else arm
+  return some { discriminants := matcherApp.discrs, arms }
 
 def isConjunction (e : Expr) : Bool :=
   match (Expr.consumeMData e).getAppFn with
@@ -166,11 +161,9 @@ partial def flattenConjunction (e : Expr) : List Expr :=
   | none => [e]
 
 def extractBoolCondition (cond : Expr) : Expr :=
-  let cond := Expr.consumeMData cond
-  let args := cond.getAppArgs
-  match cond.getAppFn with
-  | .const name _ => if name == ``Eq && args.size >= 2 then args[1]! else cond
-  | _ => cond
+  match cond.consumeMData.eq? with
+  | some (_, lhs, _) => lhs
+  | none => cond.consumeMData
 
 def letRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.let
@@ -231,30 +224,29 @@ private partial def getLambdaBodyAndBinders : Expr → Array EnclosingBinder →
   | .lam name ty body _, binders => getLambdaBodyAndBinders body (binders.push { name, type := ty })
   | e, binders => (e, binders)
 
+def matchDecomposition (shape : MatchShape) (matchStx : Option Syntax)
+    (enclosingBinders : Array EnclosingBinder) : DecomposeResult :=
+  let scrutineeNodes : Array RuleNode := shape.discriminants[0]?.toArray.map fun scrutinee =>
+    { kind := .matchScrutinee, expr := scrutinee, edgeStrength := 2,
+      patternSyntax := matchStx.bind getMatchScrutineeSyntax }
+  let scrutineeIdx := if scrutineeNodes.isEmpty then none else some 0
+  let armNodes : Array RuleNode := shape.arms.mapIdx fun armIdx arm =>
+    { kind := .branch s!"arm {armIdx + 1}", expr := arm, parentIndex := scrutineeIdx, edgeStrength := 1,
+      armIndex := some armIdx, patternSyntax := matchStx.bind (getMatchAltPatternStx · armIdx) }
+  let armChildren : Array ChildExpr := shape.arms.mapIdx fun armIdx arm =>
+    let (body, armBinders) := getLambdaBodyAndBinders arm #[]
+    { expr := body, parentNodeIdx := scrutineeNodes.size + armIdx, binders := enclosingBinders ++ armBinders,
+      stx := matchStx.bind (getMatchAltRhsStx · armIdx) }
+  { nodes := scrutineeNodes ++ armNodes, children := some armChildren, nodeBinders := enclosingBinders }
+
 def elaborationLambdaRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.elaborationLambda
   priority := 95
   appliesTo := isNestedElaborationLambda
   run e _ stx? := do
     let (matchExpr, binders) := unwrapElaborationLambdas e #[]
-    if !isMatchExpr matchExpr then return none
-    let matchStx := stx?.bind findMatchSyntax
-    let scrutinee := getMatchScrutinee matchExpr
-    let arms := getMatchArms matchExpr
-    let scrutineeStx := matchStx.bind getMatchScrutineeSyntax
-    let mut nodes : Array RuleNode := #[]
-    if let some scrut := scrutinee then
-      nodes := nodes.push { kind := .matchScrutinee, expr := scrut, edgeStrength := 2, patternSyntax := scrutineeStx }
-    let scrutineeIdx := if scrutinee.isSome then some 0 else none
-    let mut armChildren : Array ChildExpr := #[]
-    for i in [:arms.size] do
-      let (body, armBinders) := getLambdaBodyAndBinders arms[i]! #[]
-      let nodeIdx := nodes.size
-      let patStx := matchStx.bind fun s => getMatchAltPatternStx s i
-      let rhsStx := matchStx.bind fun s => getMatchAltRhsStx s i
-      nodes := nodes.push { kind := .branch s!"arm {i + 1}", expr := arms[i]!, parentIndex := scrutineeIdx, edgeStrength := 1, armIndex := some i, patternSyntax := patStx }
-      armChildren := armChildren.push { expr := body, parentNodeIdx := nodeIdx, binders := binders ++ armBinders, stx := rhsStx }
-    return some { nodes, children := some armChildren, nodeBinders := binders }
+    let some shape ← matchShape? matchExpr | return none
+    return some (matchDecomposition shape (stx?.bind findMatchSyntax) binders)
 
 def destructuringLetRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.destructuringLet
@@ -263,44 +255,26 @@ def destructuringLetRule : Rule where
   run e _ stx? := do
     let some stx := stx? | return none
     if !isDestructuringLet stx then return none
-    let scrutinee := getMatchScrutinee e
-    let arms := getMatchArms e
-    if arms.size != 1 then return none
-    let valueStx := getLetValueSyntax stx
-    let patternStx := getLetPatternSyntax stx
-    let bodyStx := getLetBodySyntax stx
-    let mut nodes : Array RuleNode := #[]
-    if let some scrut := scrutinee then
-      nodes := nodes.push { kind := .matchScrutinee, expr := scrut, edgeStrength := 2, patternSyntax := valueStx }
-    let scrutineeIdx := if scrutinee.isSome then some 0 else none
-    let (body, binders) := getLambdaBodyAndBinders arms[0]! #[]
-    let nodeIdx := nodes.size
-    nodes := nodes.push { kind := .branch "destruct", expr := arms[0]!, parentIndex := scrutineeIdx, edgeStrength := 1, patternSyntax := patternStx }
-    let armChildren := #[{ expr := body, parentNodeIdx := nodeIdx, binders, stx := bodyStx }]
-    return some { nodes, children := some armChildren }
+    let some shape ← matchShape? e | return none
+    let #[arm] := shape.arms | return none
+    let scrutineeNodes : Array RuleNode := shape.discriminants[0]?.toArray.map fun scrutinee =>
+      { kind := .matchScrutinee, expr := scrutinee, edgeStrength := 2, patternSyntax := getLetValueSyntax stx }
+    let scrutineeIdx := if scrutineeNodes.isEmpty then none else some 0
+    let (body, binders) := getLambdaBodyAndBinders arm #[]
+    let destructNode : RuleNode :=
+      { kind := .branch "destruct", expr := arm, parentIndex := scrutineeIdx, edgeStrength := 1,
+        patternSyntax := getLetPatternSyntax stx }
+    return some { nodes := scrutineeNodes.push destructNode,
+                  children := some #[{ expr := body, parentNodeIdx := scrutineeNodes.size, binders,
+                                       stx := getLetBodySyntax stx }] }
 
 def matchRule : Rule where
   name := `LeanPrism.DataFlow.TermPatterns.match
   priority := 90
   appliesTo := isMatchExpr
   run e _ stx? := do
-    let matchStx := stx?.bind findMatchSyntax
-    let scrutinee := getMatchScrutinee e
-    let arms := getMatchArms e
-    let scrutineeStx := matchStx.bind getMatchScrutineeSyntax
-    let mut nodes : Array RuleNode := #[]
-    if let some scrut := scrutinee then
-      nodes := nodes.push { kind := .matchScrutinee, expr := scrut, edgeStrength := 2, patternSyntax := scrutineeStx }
-    let scrutineeIdx := if scrutinee.isSome then some 0 else none
-    let mut armChildren : Array ChildExpr := #[]
-    for i in [:arms.size] do
-      let (body, binders) := getLambdaBodyAndBinders arms[i]! #[]
-      let nodeIdx := nodes.size
-      let patStx := matchStx.bind fun s => getMatchAltPatternStx s i
-      let rhsStx := matchStx.bind fun s => getMatchAltRhsStx s i
-      nodes := nodes.push { kind := .branch s!"arm {i + 1}", expr := arms[i]!, parentIndex := scrutineeIdx, edgeStrength := 1, armIndex := some i, patternSyntax := patStx }
-      armChildren := armChildren.push { expr := body, parentNodeIdx := nodeIdx, binders, stx := rhsStx }
-    return some { nodes, children := some armChildren }
+    let some shape ← matchShape? e | return none
+    return some (matchDecomposition shape (stx?.bind findMatchSyntax) #[])
 
 initialize do
   for rule in #[letRule, lambdaRule, elaborationLambdaRule, destructuringLetRule, ifThenElseRule, conjunctionRule, matchRule] do

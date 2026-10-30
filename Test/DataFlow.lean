@@ -80,6 +80,31 @@ def isZero (n : Nat) : Bool :=
   dag.assertValidParentRefs "valid parent refs"
   dag.assertNoDebruijnIndices "no de Bruijn indices"
 
+def testPolymorphicExpectedType : IO Unit := do
+  let code := "import Init
+def merge [Ord α] (xs : List α) (ys : List α) : List α :=
+  match xs, ys with
+  | [], _ => ys
+  | _, [] => xs
+  | x'::xs', y'::ys' =>
+    match Ord.compare x' y' with
+    | .lt | .eq => x' :: merge xs' (y' :: ys')
+    | .gt => y' :: merge (x'::xs') ys'
+"
+  let dag ← assertElaboratesAndProducesDag "polymorphic expected type" code 7 6
+  dag.assertNotEmpty "DAG not empty"
+  dag.assertJsonLacks "no raw free variables" "_fvar"
+
+def testMatchOnTwoDiscriminants : IO Unit := do
+  let code := "import Init
+def pick (first second : Nat) : Nat :=
+  match first, second with
+  | 0, value => value
+  | value, _ => value
+"
+  let dag ← assertElaboratesAndProducesDag "match on two discriminants" code 3 4
+  dag.assertNodeKindCount "one branch per arm" "branch" 2
+
 def runTests : IO Unit := do
   printSection "DataFlow Tests"
 
@@ -88,6 +113,8 @@ def runTests : IO Unit := do
   testLambdaWithLet
   testMonadicDoBlock
   testMatchExpression
+  testPolymorphicExpectedType
+  testMatchOnTwoDiscriminants
 
   IO.println "\n  All DataFlow tests passed"
 

@@ -20,6 +20,10 @@ open LeanPrism.DiffText (diffBindingsByKey ppExprToRichText)
 
 namespace LeanPrism.EffectFlow
 
+def isUnfoldableDefinition (name : Name) : MetaM Bool := do
+  let env ← getEnv
+  return !env.isImportedConst name && !isAuxRecursor env name && !(← isRecursiveDefinition name)
+
 def formatBindingsForNode (lctx : LocalContext) (ppCtx : PPContext)
     (nav : NavigationContext) : MetaM (Array LocalBinding) :=
   lctx.foldrM (init := #[]) fun decl acc => do
@@ -91,12 +95,13 @@ where
   tryUnfold (e : Expr) (lctx : LocalContext) (parentId : Option Nat)
       (stx? : Option Syntax) : TraverseM (Option Nat) := do
     let state ← get
-    let some (name, us) := e.getAppFn.constName?.map (·, e.getAppFn.constLevels!) | return none
+    let some name := e.getAppFn.constName? | return none
     if name.isAnonymous || name.isNum || name.hasMacroScopes then return none
     if state.unfoldedNames.contains name then return none
 
-    let some (.defnInfo val) := (← getEnv).find? name | return none
-    let body := (val.value.instantiateLevelParams val.levelParams us).beta e.getAppArgs
+    let some (.defnInfo _) := (← getEnv).find? name | return none
+    unless ← isUnfoldableDefinition name do return none
+    let some body ← delta? e (· == name) | return none
     if body.hasSorry then
       let sourcePos := stx?.bind fun stx =>
         match stx.getPos?, stx.getTailPos? with

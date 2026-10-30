@@ -1,9 +1,11 @@
 import Lean
 import LeanPrism.EffectFlow.EffectNodeTypes
 import LeanPrism.NameUtils
+import LeanPrism.DataFlow.TermPatterns
 
 open Lean Meta
 open LeanPrism.EffectFlow
+open LeanPrism.DataFlow.TermPatterns (matchShape? getIfThenElseSyntaxParts isMatchExpr findMatchSyntax getMatchAltPatternStx getMatchAltRhsStx getMatchScrutineeSyntax syntaxSourceText)
 
 namespace LeanPrism.EffectFlow
 
@@ -56,16 +58,6 @@ def getDoBindParts (stx : Syntax) : Option (Syntax × Option Syntax) :=
     else none
   | none => none
 
-def getIfThenElseParts (stx : Syntax) : Option (Syntax × Syntax × Syntax) :=
-  let kind := stx.getKind
-  if kind == `termIfThenElse then
-    some (stx[1], stx[3], stx[5])
-  else if kind == `termDepIfThenElse then
-    some (stx[3], stx[5], stx[7])
-  else if kind == `Lean.Parser.Term.doIf then
-    some (stx[1], stx[2], stx[4])
-  else none
-
 def getTryCatchParts (stx : Syntax) : Option (Syntax × Syntax) :=
   if stx.getKind == `Lean.Parser.Term.doTry then
     let tryBody := stx[1]
@@ -75,14 +67,22 @@ def getTryCatchParts (stx : Syntax) : Option (Syntax × Syntax) :=
     else none
   else none
 
-def isMonadBind (e : Expr) : Bool := matchConstHead e [``Bind.bind] [".bind"]
-def isStateGet (e : Expr) : Bool := matchConstHead e [``StateT.get, ``MonadState.get, ``getThe] [".get"]
-def isStatePut (e : Expr) : Bool := matchConstHead e [``StateT.set, ``MonadState.set, ``set] [".set", ".put"]
-def isStateModify (e : Expr) : Bool := matchConstHead e [``StateT.modifyGet, ``modify, ``modifyGet] [".modify"]
-def isThrow (e : Expr) : Bool := matchConstHead e [``throw, ``Except.error, ``throwThe] [".throw"]
-def isCatch (e : Expr) : Bool := matchConstHead e [``tryCatch, ``MonadExcept.tryCatch, ``Except.tryCatch] [".tryCatch", ".catch"]
-def isPure (e : Expr) : Bool := matchConstHead e [``Pure.pure, ``Except.ok] [".pure"]
-def isIfThenElse (e : Expr) : Bool := matchConstHead e [``ite, ``dite, ``cond] [".ite", ".dite"]
+def isMonadBind (e : Expr) : Bool :=
+  matchConstHead e [``Bind.bind, ``StateT.bind, ``ExceptT.bind, ``ReaderT.bind, ``OptionT.bind, ``EStateM.bind]
+def isStateGet (e : Expr) : Bool :=
+  matchConstHead e [``MonadState.get, ``MonadStateOf.get, ``getThe, ``StateT.get, ``EStateM.get]
+def isStatePut (e : Expr) : Bool :=
+  matchConstHead e [``MonadState.set, ``MonadStateOf.set, ``StateT.set, ``EStateM.set]
+def isStateModify (e : Expr) : Bool :=
+  matchConstHead e [``modify, ``modifyThe, ``modifyGet, ``modifyGetThe, ``MonadState.modifyGet,
+    ``MonadStateOf.modifyGet, ``StateT.modifyGet, ``EStateM.modifyGet]
+def isThrow (e : Expr) : Bool :=
+  matchConstHead e [``MonadExcept.throw, ``MonadExceptOf.throw, ``throwThe, ``Except.error]
+def isCatch (e : Expr) : Bool :=
+  matchConstHead e [``MonadExcept.tryCatch, ``MonadExceptOf.tryCatch, ``tryCatchThe, ``Except.tryCatch,
+    ``ExceptT.tryCatch, ``EStateM.tryCatch]
+def isPure (e : Expr) : Bool := matchConstHead e [``Pure.pure, ``Except.ok]
+def isIfThenElse (e : Expr) : Bool := matchConstHead e [``ite, ``dite, ``cond]
 
 def isMonadicExpr (e : Expr) : Bool :=
   isMonadBind e || isStateGet e || isStatePut e || isStateModify e || isThrow e || isCatch e
@@ -166,7 +166,8 @@ def ifThenElseRule : EffectRule where
       let cond := args[1]
       let thenBr := args[3]
       let elseBr := args[4]
-      let (thenStx, elseStx) := match stx?.bind getIfThenElseParts with
+      let ifStx? := stx?.map fun stx => (getFirstDoStmt stx).getD stx
+      let (thenStx, elseStx) := match ifStx?.bind getIfThenElseSyntaxParts with
         | some (_, t, el) => (some t, some el)
         | none => (none, none)
       return some { kind := "effectBranch",
@@ -175,8 +176,25 @@ def ifThenElseRule : EffectRule where
                                  ⟨elseBr, "control_flow", some "else", elseStx⟩] }
     else return none
 
+def matchArmsRule : EffectRule where
+  name := `LeanPrism.EffectFlow.MonadPatterns.matchArms
+  priority := 95
+  appliesTo := isMatchExpr
+  run e _ stx? := do
+    let some shape ← matchShape? e | return none
+    let some firstDiscriminant := shape.discriminants[0]? | return none
+    let matchStx? := stx?.bind findMatchSyntax
+    let armLabel (armIdx : Nat) : String :=
+      (matchStx?.bind (getMatchAltPatternStx · armIdx) |>.bind syntaxSourceText).getD s!"arm {armIdx + 1}"
+    let arms := shape.arms.mapIdx fun armIdx arm =>
+      ⟨arm, "control_flow", some (armLabel armIdx), matchStx?.bind (getMatchAltRhsStx · armIdx)⟩
+    return some { kind := "effectBranch",
+                  displayExpr := some firstDiscriminant,
+                  nodeSyntax := matchStx?.bind getMatchScrutineeSyntax,
+                  children := arms }
+
 initialize do
-  for rule in #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, ifThenElseRule, throwRule, catchRule, pureRule] do
+  for rule in #[stateGetRule, statePutRule, stateModifyRule, monadBindRule, ifThenElseRule, matchArmsRule, throwRule, catchRule, pureRule] do
     registerRule rule
 
 end LeanPrism.EffectFlow

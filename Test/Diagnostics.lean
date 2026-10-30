@@ -112,6 +112,17 @@ def myComputation : Option Nat := do
   assertTrue s!"no duplicate diagnostics (total {total} <= nodes {withDiag.size})"
     (total <= withDiag.size)
 
+def testDiagnosticRangeStartsAtError : IO Unit := do
+  IO.println "\n  [diagnostic range starts at the error]"
+  let code := "import Init
+def mismatch : Nat := \"text\"
+"
+  let result ← LeanPrism.Elaboration.elaborateCode code
+  let diagnostics ← LeanPrism.Elaboration.messageLogToDiagnosticsArray result.fileMap result.messages
+  let errorStarts := diagnostics.toList.map fun (range, _) => range.start
+  assertTrue s!"error starts at line 1, character 22 (got {errorStarts.map fun pos => (pos.line, pos.character)})"
+    (errorStarts.contains ⟨1, 22⟩)
+
 def runTests : IO Unit := do
   printSection "Diagnostic Assignment Tests"
 
@@ -121,6 +132,7 @@ def runTests : IO Unit := do
   testProofDiagnosticMarksIncomplete
   testDataFlowSorry
   testEffectFlowSorry
+  testDiagnosticRangeStartsAtError
 
   IO.println "\n  All Diagnostic tests passed"
 

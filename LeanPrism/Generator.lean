@@ -143,11 +143,11 @@ def elaborateAndComputeDag (code : String) (line col : Nat)
     return .error .elaborationFailed
   let position : Lsp.Position := ⟨line, col⟩
   let ctx : DagContext := { fileMap := result.fileMap, fileUri := s!"file://{fileName}" }
-  let diagnostics ← messageLogToDiagnosticsArray result.messages
+  let diagnostics ← messageLogToDiagnosticsArray result.fileMap result.messages
   -- Extract first ContextInfo from trees
   let some firstTree := result.infoTrees[0]? | return .error .noTreesAvailable
   let ci? := firstTree.foldInfo (init := none) fun ctx _ _ => some ctx
   let some ci := ci? | return .error .noTreesAvailable
-  ci.runMetaM {} (computeDagFromTrees result.infoTrees position ctx diagnostics)
+  { ci with env := result.env }.runMetaM {} (computeDagFromTrees result.infoTrees position ctx diagnostics)
 
 end LeanPrism.Generator

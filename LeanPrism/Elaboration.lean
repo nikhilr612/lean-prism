@@ -24,14 +24,10 @@ def ElaborationResult.succeeded (result : ElaborationResult) : Bool :=
   !result.messages.hasErrors
 
 /-- Convert MessageLog to DiagnosticsArray format for use with Builder. -/
-def messageLogToDiagnosticsArray (messages : MessageLog) : IO (Array (Lsp.Range × LeanPrism.DiagnosticInfo)) := do
-  messages.toList.toArray.mapM fun msg => do
-    -- Convert 1-indexed Lean positions to 0-indexed LSP positions
-    let startPos : Lsp.Position := { line := msg.pos.line - 1, character := msg.pos.column - 1 }
-    let endPos := match msg.endPos with
-      | some ep => { line := ep.line - 1, character := ep.column - 1 : Lsp.Position }
-      | none => startPos
-    let range : Lsp.Range := { start := startPos, «end» := endPos }
+def messageLogToDiagnosticsArray (text : FileMap) (messages : MessageLog) : IO (Array (Lsp.Range × LeanPrism.DiagnosticInfo)) := do
+  messages.toArray.mapM fun msg => do
+    let startPos := text.leanPosToLspPos msg.pos
+    let range : Lsp.Range := { start := startPos, «end» := (msg.endPos.map text.leanPosToLspPos).getD startPos }
     let text ← msg.data.toString
     let sev : LeanPrism.DiagnosticSeverity := match msg.severity with
       | .error => .error
