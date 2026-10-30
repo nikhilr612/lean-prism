@@ -182,4 +182,13 @@ def assertNodeKindCount (dag : GenericDag) (name : String) (kind : String) (expe
     IO.println s!"  ✗ {name}: expected {expectedCount} '{kind}' node(s), got {actualCount}"
     throw <| IO.userError s!"Test failed: {name}"
 
+def assertNodeKindSpansLine (dag : GenericDag) (name : String) (kind : String) (line : Nat) : IO Unit := do
+  let spans := dag.nodes.toList.filterMap fun node =>
+    if node.kind == some kind then some (node.position.line, node.endPosition.map (·.line)) else none
+  if spans.contains (line, some line) then
+    IO.println s!"  ✓ {name}: a '{kind}' node spans exactly line {line}"
+  else
+    IO.println s!"  ✗ {name}: '{kind}' nodes span {spans}, expected one on exactly line {line}"
+    throw <| IO.userError s!"Test failed: {name}"
+
 end LeanPrism.GenericDag

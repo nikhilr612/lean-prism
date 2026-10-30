@@ -9,15 +9,13 @@ open LeanPrism.DataFlow.TermPatterns (matchShape? getIfThenElseSyntaxParts isMat
 
 namespace LeanPrism.EffectFlow
 
-def getDoSeqStmts (stx : Syntax) : Option (Array Syntax) :=
-  if stx.getKind == `Lean.Parser.Term.do then
-    let doSeq := stx[1]
-    if doSeq.getKind == `Lean.Parser.Term.doSeq then
-      some doSeq[0].getArgs
-    else if doSeq.getKind == `Lean.Parser.Term.doSeqIndent then
-      some doSeq[0].getArgs
-    else none
+def doSeqItems (doSeq : Syntax) : Option (Array Syntax) :=
+  if doSeq.isOfKind ``Lean.Parser.Term.doSeqIndent then some doSeq[0].getArgs
+  else if doSeq.isOfKind ``Lean.Parser.Term.doSeqBracketed then some doSeq[1].getArgs
   else none
+
+def getDoSeqStmts (stx : Syntax) : Option (Array Syntax) :=
+  if stx.isOfKind ``Lean.Parser.Term.do then doSeqItems stx[1] else doSeqItems stx
 
 def unwrapDoSeqItem (stx : Syntax) : Syntax :=
   if stx.getKind == `Lean.Parser.Term.doSeqItem then stx[0] else stx

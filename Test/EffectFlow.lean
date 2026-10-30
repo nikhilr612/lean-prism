@@ -144,6 +144,7 @@ def countLetters (str : String) : StateT LetterCounts (Except String) Unit :=
   dag.assertEdgeLabel "empty list arm is labelled by its pattern" "[]"
   dag.assertEdgeLabel "cons arm is labelled by its pattern" "c :: cs"
   dag.assertBindingNamesWithin "no artificial unit binder" ["str", "chars", "c", "cs", "st", "st'"]
+  dag.assertNodeKindSpansLine "bind in a match arm covers only its statement" "effectBind" 10
 
 def testDoIfBranchesPointAtTheirStatements : IO Unit := do
   let code := "import Init
