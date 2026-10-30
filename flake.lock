@@ -65,11 +65,11 @@
         "weir": "weir"
       },
       "locked": {
-        "lastModified": 1792770880,
-        "narHash": "sha256-kg1yhukv1VU7mshFG/q07d1cUH668Es/rLdeqVBdUrE=",
+        "lastModified": 1793465653,
+        "narHash": "sha256-zIC/E2o49Qta4c0FqCMWIu+Y8YZMusdSEPtW2chs8/4=",
         "ref": "lean/v4.31.0",
-        "rev": "8491aa08f5169f747266b1b816b3484b091a715d",
-        "revCount": 221,
+        "rev": "3de72851fb304475675df083d018c95ebf415f56",
+        "revCount": 225,
         "type": "git",
         "url": "https://codeberg.org/wvhulle/lean-prism"
       },
@@ -90,11 +90,11 @@
         "weir": "weir_2"
       },
       "locked": {
-        "lastModified": 1792770881,
-        "narHash": "sha256-/kQuie1B9J+Gi9AovTkIPYnPjp3YnBIgdICekSaT7cw=",
+        "lastModified": 1793465653,
+        "narHash": "sha256-G5InoUQs0cPaN2SvH5pz1/yrv0SGsvHxuFrycrxBoGQ=",
         "ref": "lean/v4.33.0",
-        "rev": "cf1b9cd7c7ab2254c9de8b3a6e4340076c612b94",
-        "revCount": 222,
+        "rev": "66fa2e2f5a9cdbc3eff524b97f3e7f5529328c1a",
+        "revCount": 226,
         "type": "git",
         "url": "https://codeberg.org/wvhulle/lean-prism"
       },
