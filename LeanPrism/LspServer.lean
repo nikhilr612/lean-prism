@@ -101,37 +101,13 @@ builtin_initialize
       let _ ← ensureTuiServerForDocument
       return prevTask
 
-builtin_initialize
-  Lean.Server.chainLspRequestHandler "textDocument/hover" Lsp.HoverParams (Option Lsp.Hover)
-    fun params prevTask => do
-      let _ ← broadcastGraphAtPosition params.position
-      return prevTask
+def cursorPositionRequests : Array String :=
+  #["textDocument/hover", "textDocument/documentHighlight", "$/lean/plainGoal", "$/lean/plainTermGoal",
+    "textDocument/completion"]
 
 builtin_initialize
-  Lean.Server.chainLspRequestHandler "textDocument/documentHighlight"
-    Lsp.DocumentHighlightParams Lsp.DocumentHighlightResult
-    fun params prevTask => do
-      let _ ← broadcastGraphAtPosition params.position
-      return prevTask
-
-builtin_initialize
-  Lean.Server.chainLspRequestHandler "$/lean/plainGoal"
-    Lsp.PlainGoalParams (Option Lsp.PlainGoal)
-    fun params prevTask => do
-      let _ ← broadcastGraphAtPosition params.position
-      return prevTask
-
-builtin_initialize
-  Lean.Server.chainLspRequestHandler "$/lean/plainTermGoal"
-    Lsp.PlainTermGoalParams (Option Lsp.PlainTermGoal)
-    fun params prevTask => do
-      let _ ← broadcastGraphAtPosition params.position
-      return prevTask
-
-builtin_initialize
-  Lean.Server.chainLspRequestHandler "textDocument/completion"
-    Lsp.CompletionParams Lsp.CompletionList
-    fun params prevTask => do
+  for method in cursorPositionRequests do
+    Lean.Server.chainLspRequestHandler method Lsp.TextDocumentPositionParams Json fun params prevTask => do
       let _ ← broadcastGraphAtPosition params.position
       return prevTask
 
