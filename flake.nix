@@ -90,7 +90,7 @@
           packages = [ pkgs.elan ];
         };
 
-        default = unmanaged-vanilla;
+        default = managed-stock;
       };
     };
 }
