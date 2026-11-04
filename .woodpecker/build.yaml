@@ -2,30 +2,60 @@ when:
   - event: [push, pull_request, manual, tag]
 
 variables:
-  - &build_flake_check_named_after_step
+  - &nix_config
+    NIX_CONFIG: |
+      experimental-features = nix-command flakes
+      accept-flake-config = true
+      sandbox = false
+  - &flake_check_after_library
     image: nixos/nix:2.34.9
-    environment:
-      NIX_CONFIG: |
-        experimental-features = nix-command flakes
-        accept-flake-config = true
-        sandbox = false
-      CACHIX_AUTH_TOKEN:
-        from_secret: cachix_auth_token
-    commands:
-      - |
-        check=".#checks.x86_64-linux.$${CI_STEP_NAME}"
-        if [ -n "$${CACHIX_AUTH_TOKEN}" ]; then
-          nix run --inputs-from . nixpkgs#cachix -- watch-exec wvhulle -- nix build -L --no-link "$check"
-        else
-          nix build -L --no-link "$check"
-        fi
+    depends_on: [lean-prism-library]
+    when:
+      - status: [success, failure]
+    environment: *nix_config
 
 steps:
   - name: lean-prism-library
-    <<: *build_flake_check_named_after_step
+    image: nixos/nix:2.34.9
+    depends_on: []
+    environment: *nix_config
+    commands:
+      - nix run --quiet .#build-unless-cached -- .#packages.x86_64-linux.lean-prism-library
+
   - name: lean-prism
-    <<: *build_flake_check_named_after_step
+    <<: *flake_check_after_library
+    commands:
+      - nix run --quiet .#import-exported-paths
+      - nix run --quiet .#build-and-export-paths -- --no-link .#checks.x86_64-linux.lean-prism
+
   - name: print-proof-graph-json
-    <<: *build_flake_check_named_after_step
+    <<: *flake_check_after_library
+    commands:
+      - nix run --quiet .#import-exported-paths
+      - nix run --quiet .#build-and-export-paths -- --no-link .#checks.x86_64-linux.print-proof-graph-json
+
   - name: lean-prism-unit-tests
-    <<: *build_flake_check_named_after_step
+    <<: *flake_check_after_library
+    commands:
+      - nix run --quiet .#import-exported-paths
+      - nix run --quiet .#build-and-export-paths -- --no-link .#checks.x86_64-linux.lean-prism-unit-tests
+
+  - name: ci-task-tests
+    image: nixos/nix:2.34.9
+    depends_on: []
+    environment: *nix_config
+    commands:
+      - nix build --quiet --print-build-logs --no-link .#checks.x86_64-linux.ci-task-tests
+
+  - name: upload-build-cache
+    image: nixos/nix:2.34.9
+    depends_on: [lean-prism, print-proof-graph-json, lean-prism-unit-tests]
+    when:
+      - event: [push, manual]
+        status: [success, failure]
+    environment:
+      <<: *nix_config
+      CACHIX_AUTH_TOKEN:
+        from_secret: cachix_auth_token
+    commands:
+      - nix run --quiet .#upload-exported-paths

@@ -74,8 +74,14 @@ Traces appear in the Lean infoview in VSCode or in elaboration messages.
 
 ## Continuous Integration
 
-Woodpecker (`.woodpecker/build.yaml`) builds each flake check in its own step,
-on every branch. Run them all locally with:
+Woodpecker (`.woodpecker/build.yaml`) builds `lean-prism-library` first, skipping
+it when it is already in Cachix, and shares what it built with the later steps.
+Each remaining flake check then runs in its own step, on every branch. Push and
+manual pipelines finish by uploading newly built paths to Cachix; pull requests
+run the same steps without the upload.
+
+The steps only call `nix`. The scripting lives in `ci/*.nu` and is exposed as
+flake apps. Run all the checks locally with:
 
 ```bash
 nix flake check -L
