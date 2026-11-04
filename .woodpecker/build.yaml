@@ -2,30 +2,41 @@ when:
   - event: [push, pull_request, manual, tag]
 
 variables:
+  - &nix_config
+    NIX_CONFIG: |
+      experimental-features = nix-command flakes
+      accept-flake-config = true
+      sandbox = false
   - &build_flake_check_named_after_step
     image: nixos/nix:2.34.9
-    environment:
-      NIX_CONFIG: |
-        experimental-features = nix-command flakes
-        accept-flake-config = true
-        sandbox = false
-      CACHIX_AUTH_TOKEN:
-        from_secret: cachix_auth_token
+    depends_on: [lean-prism-library]
+    environment: *nix_config
     commands:
-      - |
-        check=".#checks.x86_64-linux.$${CI_STEP_NAME}"
-        if [ -n "$${CACHIX_AUTH_TOKEN}" ]; then
-          nix run --inputs-from . nixpkgs#cachix -- watch-exec wvhulle -- nix build -L --no-link "$check"
-        else
-          nix build -L --no-link "$check"
-        fi
+      - nix run --quiet .#import-exported-paths
+      - nix run --quiet .#build-and-export-paths -- ".#checks.x86_64-linux.$${CI_STEP_NAME}"
 
 steps:
   - name: lean-prism-library
-    <<: *build_flake_check_named_after_step
+    image: nixos/nix:2.34.9
+    depends_on: []
+    environment: *nix_config
+    commands:
+      - nix run --quiet .#build-unless-cached -- .#packages.x86_64-linux.lean-prism-library
   - name: lean-prism
     <<: *build_flake_check_named_after_step
   - name: print-proof-graph-json
     <<: *build_flake_check_named_after_step
   - name: lean-prism-unit-tests
     <<: *build_flake_check_named_after_step
+  - name: upload-build-cache
+    image: nixos/nix:2.34.9
+    depends_on: [lean-prism, print-proof-graph-json, lean-prism-unit-tests]
+    when:
+      - event: [push, manual]
+        status: [success, failure]
+    environment:
+      <<: *nix_config
+      CACHIX_AUTH_TOKEN:
+        from_secret: cachix_auth_token
+    commands:
+      - nix run --quiet .#upload-exported-paths
