@@ -74,8 +74,13 @@ Traces appear in the Lean infoview in VSCode or in elaboration messages.
 
 ## Continuous Integration
 
-Woodpecker (`.woodpecker/build.yaml`) builds each flake check in its own step,
-on every branch. Run them all locally with:
+Woodpecker (`.woodpecker/checks.yaml`) builds the library first and then each
+flake check in its own step, on every branch. Builds on `main` are uploaded to
+the `wvhulle` Cachix cache in a separate step. CI tasks are Nushell scripts in
+`ci/`, exposed as flake apps in `nix/ci-tasks.nix`. A weekly cron
+(`.woodpecker/dependency-update-pr.yaml`) updates `flake.lock` and opens or
+updates one pull request from `bot/dependency-updates` as `wvhulle-bot`. Run
+the checks locally with:
 
 ```bash
 nix flake check -L

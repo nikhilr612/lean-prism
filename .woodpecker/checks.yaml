@@ -1,0 +1,54 @@
+when:
+  - event: [push, pull_request, manual, tag]
+
+variables:
+  - &nix_config
+    NIX_CONFIG: |
+      experimental-features = nix-command flakes
+      accept-flake-config = true
+      sandbox = false
+  - &after_library_step
+    - status: [success, failure]
+
+steps:
+  - name: prepare-lean-prism-library
+    image: nixos/nix:2.34.9
+    environment: *nix_config
+    commands:
+      - nix run --quiet .#build-unless-cached -- .#checks.x86_64-linux.lean-prism-library
+
+  - name: build-lean-prism
+    image: nixos/nix:2.34.9
+    when: *after_library_step
+    environment: *nix_config
+    commands:
+      - nix run --quiet .#import-exported-paths
+      - nix run --quiet .#build-and-export-paths -- .#checks.x86_64-linux.lean-prism
+
+  - name: build-print-proof-graph-json
+    image: nixos/nix:2.34.9
+    when: *after_library_step
+    environment: *nix_config
+    commands:
+      - nix run --quiet .#import-exported-paths
+      - nix run --quiet .#build-and-export-paths -- .#checks.x86_64-linux.print-proof-graph-json
+
+  - name: run-unit-tests
+    image: nixos/nix:2.34.9
+    when: *after_library_step
+    environment: *nix_config
+    commands:
+      - nix run --quiet .#import-exported-paths
+      - nix run --quiet .#build-and-export-paths -- .#checks.x86_64-linux.lean-prism-unit-tests
+
+  - name: upload-builds-to-cachix
+    image: nixos/nix:2.34.9
+    when:
+      - event: [push, manual]
+        status: [success, failure]
+    environment:
+      <<: *nix_config
+      CACHIX_AUTH_TOKEN:
+        from_secret: cachix_auth_token
+    commands:
+      - nix run --quiet .#upload-exported-paths

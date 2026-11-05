@@ -88,6 +88,14 @@
           ;
       };
 
+      apps.${system} = import ./nix/ci-tasks.nix {
+        inherit pkgs;
+        mkApp = drv: {
+          type = "app";
+          program = pkgs.lib.getExe drv;
+        };
+      };
+
       devShells.${system} = rec {
         managed-stock = pkgs.mkShell {
           packages = [ pkgs.lean.lean-all ];
