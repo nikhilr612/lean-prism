@@ -14,8 +14,16 @@
     lean4-nix.url = "github:lenianiva/lean4-nix";
     nixpkgs.follows = "lean4-nix/nixpkgs";
     weir.url = "git+https://codeberg.org/wvhulle/weir";
-    lean-prism-lean-v4-31-0.url = "git+https://codeberg.org/wvhulle/lean-prism?ref=lean/v4.31.0";
-    lean-prism-lean-v4-33-0.url = "git+https://codeberg.org/wvhulle/lean-prism?ref=lean/v4.33.0";
+    lean-prism-lean-v4-31-0 = {
+      url = "git+https://codeberg.org/wvhulle/lean-prism?ref=lean/v4.31.0";
+      inputs.lean4-nix.follows = "lean4-nix";
+      inputs.weir.follows = "weir";
+    };
+    lean-prism-lean-v4-33-0 = {
+      url = "git+https://codeberg.org/wvhulle/lean-prism?ref=lean/v4.33.0";
+      inputs.lean4-nix.follows = "lean4-nix";
+      inputs.weir.follows = "weir";
+    };
   };
 
   outputs =
