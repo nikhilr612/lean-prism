@@ -1,0 +1,120 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: windows-latest
+            platform: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # elan installs the toolchain pinned in `lean-toolchain` on first use.
+      - name: Install elan (Linux)
+        if: runner.os != 'Windows'
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Install elan (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://elan.lean-lang.org/elan-init.ps1 -OutFile elan-init.ps1
+          ./elan-init.ps1 -NoPrompt 1 -DefaultToolchain none
+          Remove-Item elan-init.ps1
+          "$env:USERPROFILE\.elan\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Show toolchain
+        run: |
+          cat lean-toolchain
+          lean --version
+          lake --version
+
+      - name: Cache Lake build
+        uses: actions/cache@v4
+        with:
+          path: .lake
+          key: lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.lean') }}-${{ github.sha }}
+          restore-keys: |
+            lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.lean') }}-
+
+      - name: Build executables
+        run: lake build lean-prism print-proof-graph-json
+
+      - name: Build Lean server plugin
+        run: lake build lean-server-plugin
+
+      # Weir looks for the plugin in `../lib` relative to the executable,
+      # so the bundle keeps the `bin/` + `lib/` layout.
+      - name: Stage bundle
+        if: ${{ !cancelled() }}
+        run: |
+          to_unix() { if command -v cygpath >/dev/null; then cygpath -u "$1"; else printf '%s\n' "$1"; fi; }
+          stage="dist/lean-prism-${{ matrix.platform }}"
+          mkdir -p "$stage/bin" "$stage/lib"
+          for target in lean-prism print-proof-graph-json; do
+            path="$(lake query "$target" 2>/dev/null)" && [ -f "$(to_unix "$path")" ] \
+              && cp "$(to_unix "$path")" "$stage/bin/" || echo "::warning::$target was not built"
+          done
+          path="$(lake query lean-server-plugin 2>/dev/null)" && [ -f "$(to_unix "$path")" ] \
+            && cp "$(to_unix "$path")" "$stage/lib/" || echo "::warning::lean-server-plugin was not built"
+          cp README.md LICENSE "$stage/"
+          find "$stage" -type f
+
+      - name: Upload bundle
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lean-prism-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Package archives
+        run: |
+          mkdir release
+          cd artifacts
+          # Artifact uploads drop the executable bit.
+          chmod +x lean-prism-linux-x86_64/bin/*
+          tar -czf ../release/lean-prism-linux-x86_64.tar.gz lean-prism-linux-x86_64
+          zip -qr ../release/lean-prism-windows-x86_64.zip lean-prism-windows-x86_64
+          cd ../release
+          sha256sum * > sha256sum.txt
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
