@@ -83,8 +83,13 @@ jobs:
           # so ship them next to the .exe files.
           if [ "$RUNNER_OS" = Windows ]; then
             lean_bin="$(to_unix "$(lean --print-prefix)")/bin"
-            ls "$lean_bin"/*.dll
-            cp "$lean_bin"/*.dll "$stage/bin/"
+            # libLLVM and libclang-cpp only serve the bundled C compiler.
+            for dll in "$lean_bin"/*.dll; do
+              case "$(basename "$dll")" in
+                libLLVM*|libclang*) ;;
+                *) cp "$dll" "$stage/bin/" ;;
+              esac
+            done
           fi
           cp README.md LICENSE "$stage/"
           find "$stage" -type f
