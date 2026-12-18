@@ -27,7 +27,7 @@ jobs:
         shell: bash
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # elan installs the toolchain pinned in `lean-toolchain` on first use.
       - name: Install elan (Linux)
@@ -52,7 +52,7 @@ jobs:
           lake --version
 
       - name: Cache Lake build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .lake
           key: lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.lean') }}-${{ github.sha }}
@@ -82,9 +82,16 @@ jobs:
           cp README.md LICENSE "$stage/"
           find "$stage" -type f
 
+      - name: Smoke test
+        run: |
+          # With no arguments lean-prism prints its usage and exits 1.
+          out="$(dist/lean-prism-${{ matrix.platform }}/bin/lean-prism 2>&1)" && exit 1 || true
+          echo "$out"
+          grep -q "Usage: lean-prism serve" <<<"$out"
+
       - name: Upload bundle
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lean-prism-${{ matrix.platform }}
           path: dist/
@@ -98,7 +105,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
