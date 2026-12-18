@@ -79,14 +79,24 @@ jobs:
           done
           path="$(lake query lean-server-plugin 2>/dev/null)" && [ -f "$(to_unix "$path")" ] \
             && cp "$(to_unix "$path")" "$stage/lib/" || echo "::warning::lean-server-plugin was not built"
+          # On Windows the executables link Lean's runtime DLLs dynamically,
+          # so ship them next to the .exe files.
+          if [ "$RUNNER_OS" = Windows ]; then
+            lean_bin="$(to_unix "$(lean --print-prefix)")/bin"
+            ls "$lean_bin"/*.dll
+            cp "$lean_bin"/*.dll "$stage/bin/"
+          fi
           cp README.md LICENSE "$stage/"
           find "$stage" -type f
 
       - name: Smoke test
         run: |
           # With no arguments lean-prism prints its usage and exits 1.
-          out="$(dist/lean-prism-${{ matrix.platform }}/bin/lean-prism 2>&1)" && exit 1 || true
+          status=0
+          out="$(dist/lean-prism-${{ matrix.platform }}/bin/lean-prism 2>&1)" || status=$?
           echo "$out"
+          echo "exit status: $status"
+          [ "$status" -eq 1 ]
           grep -q "Usage: lean-prism serve" <<<"$out"
 
       - name: Upload bundle
