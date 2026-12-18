@@ -104,6 +104,23 @@ jobs:
           [ "$status" -eq 1 ]
           grep -q "Usage: lean-prism serve" <<<"$out"
 
+      # Starts `lean-prism serve` in a bare Lake project and checks that it
+      # loads the plugin shipped in the bundle's lib/ folder.
+      - name: Plugin resolution test
+        run: |
+          bundle="$PWD/dist/lean-prism-${{ matrix.platform }}"
+          project="$RUNNER_TEMP/plugin-smoke"
+          mkdir -p "$project"
+          cp lean-toolchain "$project/"
+          printf 'name = "smoke"\n' > "$project/lakefile.toml"
+          cd "$project"
+          body='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}'
+          (printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body"; sleep 30) \
+            | timeout 45 "$bundle/bin/lean-prism" serve > stdout.txt 2> stderr.txt || true
+          cat stderr.txt
+          grep -q "using the plugin installed next to lean-prism" stderr.txt
+          grep -q "serving with" stderr.txt
+
       - name: Upload bundle
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

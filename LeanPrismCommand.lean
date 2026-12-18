@@ -1,11 +1,17 @@
 import Weir
 import Lean.Server.Watchdog
 
+/-- File extension Lake gives the `lean-server-plugin` shared library on this platform. -/
+def sharedLibExt : String :=
+  if System.Platform.isWindows then "dll"
+  else if System.Platform.isOSX then "dylib"
+  else "so"
+
 def leanPrismProxyConfig : Weir.ProxyConfig where
   name := "lean-prism"
   repository := "https://codeberg.org/wvhulle/lean-prism"
   pluginTarget := "lean-prism/lean-server-plugin"
-  pluginFileName := "liblean_x2dprism_LeanPrism_shared.so"
+  pluginFileName := s!"liblean_x2dprism_LeanPrism_shared.{sharedLibExt}"
   providedCapabilities := Lean.Server.Watchdog.mkLeanServerCapabilities
   plainServeWhenIdle := true
   dependencyNames := #["LeanPrism", "lean-prism"]
