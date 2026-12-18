@@ -65,7 +65,7 @@ You can also add Lean-Prism to your project's `lakefile.toml`, with the `rev` fr
 [[require]]
 name = "LeanPrism"
 git = "https://codeberg.org/wvhulle/lean-prism.git"
-rev = "lean/v4.35.0"
+rev = "lean/v4.37.0"
 ```
 
 Import it in the files you want to visualize:
@@ -80,6 +80,7 @@ Then restart the Lean language server (`lake serve`). The first graph takes a wh
 
 | Your `lean-toolchain` | Branch |
 | --- | --- |
+| `leanprover/lean4:v4.37.0` | `lean/v4.37.0` |
 | `leanprover/lean4:v4.35.0` | `lean/v4.35.0` or `main` |
 | `leanprover/lean4:v4.33.0` | `lean/v4.33.0` |
 | `leanprover/lean4:v4.31.0` | `lean/v4.31.0` |
